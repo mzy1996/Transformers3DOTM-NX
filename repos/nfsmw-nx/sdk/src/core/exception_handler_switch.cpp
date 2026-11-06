@@ -115,6 +115,7 @@ extern "C" void RexGmClearProtect(size_t offset, size_t length);
 extern "C" int RexGmLiberarPresupuestoParaCarga(void);
 extern "C" int RexGmServirPaginaSuelta(void* address);
 extern "C" int RexGmServirPaginaDeBloque(void* address);
+extern "C" int RexGmServirPaginaDeBloqueMotivo(void* address, int* motivo);
 
 /*
  * The exception slots: one stack and one dump per thread faulting at the same time. See the header.
@@ -1398,13 +1399,32 @@ static bool RepairMissingGuestVirtualPage(ThreadExceptionDump* ctx, uint64_t far
             servido40 = true;
             via40 = "prestamo";
           }
+          int motivoFI = 0;
           if (!servido40) {
             const size_t pago40 =
                 static_cast<size_t>(far - reinterpret_cast<uint64_t>(RexGmBase())) & ~size_t(0xFFF);
             RexGmClearProtect(pago40, 0x1000);
-            if (RexGmFaultIn(far)) {
+            if (RexGmFaultInMotivo(far, &motivoFI)) {
               servido40 = true;
               via40 = "fault-in";
+            } else {
+              /*
+               * fix42d: por que no entro. Un aviso por motivo, con el primero que aparece, para
+               * que una tanda de pruebas diga si el que manda es la entrada de proteccion, el
+               * registro de view_mapped o el rechazo del kernel (rc en last_result).
+               */
+              static const char* kMotivosFI[8] = {"ok",         "sin base",     "sin vista",
+                                                  "proteccion", "vista nula",   "sin bloque",
+                                                  "ya en vista", "mapeo bloque"};
+              static std::atomic<uint32_t> vistosFI[8];
+              if (motivoFI >= 0 && motivoFI < 8 &&
+                  vistosFI[motivoFI].fetch_add(1, std::memory_order_relaxed) == 0) {
+                fprintf(stderr,
+                        "[fix42d] fault-in rechazado motivo=%d (%s) invitado=0x%llX "
+                        "manejador=%zu\n",
+                        motivoFI, kMotivosFI[motivoFI],
+                        static_cast<unsigned long long>(far), i);
+              }
             }
           }
           /*
@@ -1416,7 +1436,9 @@ static bool RepairMissingGuestVirtualPage(ThreadExceptionDump* ctx, uint64_t far
            * presupuesto no crece (se suelta la pagina servida de offset mas bajo cuando hace falta
            * sitio). Ver RexGmServirPaginaDeBloque.
            */
-          if (!servido40 && RexGmServirPaginaDeBloque(reinterpret_cast<void*>(far)) != 0) {
+          int motivo42 = 0;
+          if (!servido40 &&
+              RexGmServirPaginaDeBloqueMotivo(reinterpret_cast<void*>(far), &motivo42) != 0) {
             servido40 = true;
             via40 = "pagina42";
           }
@@ -1441,10 +1463,10 @@ static bool RepairMissingGuestVirtualPage(ThreadExceptionDump* ctx, uint64_t far
           if (n40 < 32 || (n40 % 4096) == 0) {
             fprintf(stderr,
                     "[fix40] reintento sin mapeo real: invitado=0x%llX manejador=%zu "
-                    "escritura=%d permiso=%d acceso=%d real=%d via=%s servido=%d (n=%u)\n",
+                    "escritura=%d permiso=%d acceso=%d real=%d via=%s servido=%d fi=%d motivo42=%d (n=%u)\n",
                     static_cast<unsigned long long>(far - reinterpret_cast<uint64_t>(RexGmBase())),
                     i, is_write ? 1 : 0, ok ? 1 : 0, static_cast<int>(a), real40 ? 1 : 0, via40,
-                    servido40 ? 1 : 0, n40);
+                    servido40 ? 1 : 0, motivoFI, motivo42, n40);
           }
           if (servido40) {
             RexSwitchPerfCount(2);

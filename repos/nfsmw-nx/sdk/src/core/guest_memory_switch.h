@@ -126,6 +126,7 @@ bool RexGmDecommit(size_t offset, size_t length);
  * handler.
  */
 bool RexGmFaultIn(uint64_t window_address);
+bool RexGmFaultInMotivo(uint64_t window_address, int* motivo);
 
 /**
  * fix19: gives the raw physical range a view of its own, on demand.

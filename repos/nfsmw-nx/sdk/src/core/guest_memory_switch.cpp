@@ -2059,15 +2059,57 @@ void SoltarPaginasDeRango(State& s, size_t inicio, size_t largo) {
     }
 }
 
-bool ServirPaginaDeBloque(uint64_t window_address) {
+/*
+ * fix42d: por que rechaza la pagina de bloque. Solo diagnostico: las condiciones son las mismas de
+ * fix42 y no se toca ninguna; lo que se anade es el motivo, para que una sola tanda de pruebas
+ * diga cual de ellas se esta comiendo los accesos. Codigos:
+ *
+ *   1 sin base o sin vista        2 pagina con entrada de proteccion    3 sin bloque
+ *   4 bloque sin sombra           5 sombra desalineada                  6 pagina ya registrada
+ *   7 sin presupuesto ni para soltar una                            8 el kernel no dejo mapear
+ */
+static const char* TextoMotivo42(int motivo) {
+    switch (motivo) {
+        case 1: return "sin vista";
+        case 2: return "proteccion";
+        case 3: return "sin bloque";
+        case 4: return "sin sombra";
+        case 5: return "desalineada";
+        case 6: return "ya registrada";
+        case 7: return "presupuesto";
+        case 8: return "kernel";
+        default: return "?";
+    }
+}
+
+/* fix42d: un solo aviso por motivo, para que la primera aparicion quede sin inundar el log. */
+static void AnotarMotivo42(int motivo) {
+    static std::atomic<uint32_t> vistos[9];
+    if (motivo < 0 || motivo > 8) return;
+    if (vistos[motivo].fetch_add(1, std::memory_order_relaxed) != 0) return;
+    fprintf(stderr, "[fix42d] pagina de bloque: primer rechazo motivo=%d (%s)\n", motivo,
+            TextoMotivo42(motivo));
+}
+
+static bool ServirPaginaDeBloqueMotivo(uint64_t window_address, int* motivo) {
+    if (motivo) *motivo = 0;
     State& s = S();
     GmLock lock(s.mutex);
-    if (!s.base) return false;
+    if (!s.base) {
+        if (motivo) *motivo = 1;
+        return false;
+    }
 
     size_t vi = 0;
-    if (!ViewIndexFor(s, window_address, &vi)) return false;
+    if (!ViewIndexFor(s, window_address, &vi)) {
+        if (motivo) *motivo = 1;
+        return false;
+    }
     const View* vp = ViewOf(s, vi);
-    if (!vp) return false;
+    if (!vp) {
+        if (motivo) *motivo = 1;
+        return false;
+    }
     const View& v = *vp;
 
     /* Coordenadas: la proteccion va por offset de ventana, los bloques por offset de mapeo. */
@@ -2079,19 +2121,41 @@ bool ServirPaginaDeBloque(uint64_t window_address) {
     const size_t pagina_mapeo = AlignDown(off, kPageSize);
 
     /* Una pagina con entrada de proteccion no se toca: es una vigilancia o una pagina trampa. */
-    if (s.protection.find(pagina_ventana) != s.protection.end()) return false;
+    if (s.protection.find(pagina_ventana) != s.protection.end()) {
+        if (motivo) *motivo = 2;
+        return false;
+    }
 
     Chunk* c = ChunkAt(s, pagina_mapeo);
-    if (!c || !c->shadow) return false;
-    if (pagina_mapeo < c->offset) return false;
+    if (!c) {
+        if (motivo) *motivo = 3;
+        return false;
+    }
+    if (!c->shadow) {
+        if (motivo) *motivo = 4;
+        return false;
+    }
+    if (pagina_mapeo < c->offset) {
+        if (motivo) *motivo = 5;
+        return false;
+    }
     uint8_t* src = static_cast<uint8_t*>(c->shadow) + (pagina_mapeo - c->offset);
-    if ((reinterpret_cast<uintptr_t>(src) & (kPageSize - 1)) != 0) return false;
+    if ((reinterpret_cast<uintptr_t>(src) & (kPageSize - 1)) != 0) {
+        if (motivo) *motivo = 5;
+        return false;
+    }
     const std::pair<size_t, size_t> clave(vi, pagina_mapeo);
-    if (s.paginas_vistas.count(clave) != 0) return false;  /* ya estaba: no se mapea dos veces */
+    if (s.paginas_vistas.count(clave) != 0) { /* ya estaba: no se mapea dos veces */
+        if (motivo) *motivo = 6;
+        return false;
+    }
 
     if (s.paginas_vistas.size() >= kPaginasVistasMax || EntradasTotales() + 1 > TopeTotal()) {
         /* fix42: el presupuesto no crece: primero se hace sitio. */
-        if (!SoltarUnaPaginaVista(s)) return false;
+        if (!SoltarUnaPaginaVista(s)) {
+            if (motivo) *motivo = 7;
+            return false;
+        }
     }
 
     const size_t win_pagina = static_cast<size_t>(v.base - s.base) + (pagina_mapeo - v.offset);
@@ -2101,6 +2165,7 @@ bool ServirPaginaDeBloque(uint64_t window_address) {
          * Su alias sigue siendo valido, asi que la sombra puede servir el acceso; el registro no
          * se toca y el siguiente acceso a la pagina lo vuelve a intentar.
          */
+        if (motivo) *motivo = 8;
         const size_t neg = g_paginas42_neg.fetch_add(1, std::memory_order_relaxed) + 1;
         if (neg <= 32 || (neg % 4096) == 0) {
             fprintf(stderr,
@@ -3142,7 +3207,16 @@ extern "C" int RexGmServirPaginaSuelta(void* address) {
 }
 
 extern "C" int RexGmServirPaginaDeBloque(void* address) {
-    return ServirPaginaDeBloque(reinterpret_cast<uint64_t>(address)) ? 1 : 0;
+    int motivo = 0;
+    const bool ok =
+        ServirPaginaDeBloqueMotivo(reinterpret_cast<uint64_t>(address), &motivo);
+    if (!ok) AnotarMotivo42(motivo);
+    return ok ? 1 : 0;
+}
+
+/* fix42d: la misma llamada, devolviendo el motivo a quien la hace (la escalera). */
+extern "C" int RexGmServirPaginaDeBloqueMotivo(void* address, int* motivo) {
+    return ServirPaginaDeBloqueMotivo(reinterpret_cast<uint64_t>(address), motivo) ? 1 : 0;
 }
 
 /*
@@ -3431,13 +3505,20 @@ bool RexGmCommit(size_t offset, size_t length, RexGmAccess access) {
     return true;
 }
 
-bool RexGmFaultIn(uint64_t window_address) {
+bool RexGmFaultInMotivo(uint64_t window_address, int* motivo) {
     State& s = S();
     GmLock lock(s.mutex);
-    if (!s.base) return false;
+    if (motivo) *motivo = 0;
+    if (!s.base) {
+        if (motivo) *motivo = 1;
+        return false;
+    }
 
     size_t vi = 0;
-    if (!ViewIndexFor(s, window_address, &vi)) return false;
+    if (!ViewIndexFor(s, window_address, &vi)) {
+        if (motivo) *motivo = 2;
+        return false;
+    }
 
     /*
      * Page with logical protection: it is unmapped on purpose (write watching, MMIO,
@@ -3447,17 +3528,37 @@ bool RexGmFaultIn(uint64_t window_address) {
      */
     const size_t win_off =
         static_cast<size_t>(window_address - reinterpret_cast<uint64_t>(s.base));
-    if (s.protection.find(AlignDown(win_off, kPageSize)) != s.protection.end()) return false;
+    if (s.protection.find(AlignDown(win_off, kPageSize)) != s.protection.end()) {
+        if (motivo) *motivo = 3;
+        return false;
+    }
 
     /* fix19: the index can belong to a raw view, so it goes through ViewOf. */
     const View* vf = ViewOf(s, vi);
-    if (!vf) return false;
+    if (!vf) {
+        if (motivo) *motivo = 4;
+        return false;
+    }
     const size_t off = vf->offset +
                        static_cast<size_t>(window_address - reinterpret_cast<uint64_t>(vf->base));
     Chunk* c = ChunkAt(s, off);
-    if (!c) return false;                                       /* sin confirmar */
-    if (s.view_mapped.count({vi, c->offset}) != 0) return false; /* ya estaba */
-    return MapChunkIntoView(s, vi, *c);
+    if (!c) {
+        if (motivo) *motivo = 5; /* sin confirmar */
+        return false;
+    }
+    if (s.view_mapped.count({vi, c->offset}) != 0) {
+        if (motivo) *motivo = 6; /* ya estaba */
+        return false;
+    }
+    if (!MapChunkIntoView(s, vi, *c)) {
+        if (motivo) *motivo = 7; /* el mapeo del bloque no entro (rc en last_result) */
+        return false;
+    }
+    return true;
+}
+
+bool RexGmFaultIn(uint64_t window_address) {
+    return RexGmFaultInMotivo(window_address, nullptr);
 }
 
 /*
