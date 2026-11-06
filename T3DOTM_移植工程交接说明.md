@@ -141,6 +141,7 @@ python tools/verify_nro.py recomp/out/sw8/T3DOTM.nro
 - 逐轮派发包：`T3DOTM_dispatch_fix36.zip` … `T3DOTM_dispatch_fix42d.zip`（每个约 40.9–42.1 MB，内层**单一**运行时文件 `T3DOTM.nro`；fix42 为 40,944,276 B，fix42d 为 42,137,593 B）。
 - 配套说明：同名 `README_dispatch_fix36.md` … `README_dispatch_fix42d.md`（fix36 起同时落在工程根目录与 `.dumate/inbox`）。
 - 符号表：`recomp/out/sw8/syms_fix42.txt`、`syms_fix42d.txt`（每版一份，供日后把日志里的 `imagen+0x…` 解析成函数名）。
+- 本批提交：`a5db6c2`（fix42d 源码 + 本说明 + `README_dispatch_fix42d.md` + `recomp/icon_T3.png`）。**尚未推送**——本机到 `github.com:443` 连接不通（`Failed to connect to github.com port 443 after 2011 ms`），下次联网后 `git push origin main` 即可（快进）。
 
 ## 5.3 版本指纹表（只能按 SHA-256 认版本）
 
