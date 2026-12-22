@@ -17,14 +17,14 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # v98 comparison build: keep all current game code and swap ONLY the graphics system to the SDK's Xenos
-# command-processor + Mesa NVK (Vulkan) backend. Default OFF = the normal deko3d WFC build.
+# command-processor + Mesa NVK (Vulkan) backend. Default OFF = the normal deko3d T3DOTM build.
 option(T3DOTM_VULKAN_GRAPHICS "Use the SDK Vulkan/NVK graphics backend instead of the deko3d renderer" OFF)
 # Startup-only Vulkan rewrite probes. All preconditions were validated on hardware in v104-v112;
 # leave OFF for normal builds (the 251 VkShaderModule probe allocations also perturb host memory).
 option(T3DOTM_VULKAN_PROBES "Run Vulkan rewrite startup probes (development only)" OFF)
-# Use the new WFC-native Vulkan GraphicsSystem/CommandProcessor instead of the SDK xenos plugin.
-# OFF until VulkanWfcRenderer's draw/copy/present are implemented; the shell is still compiled.
-option(T3DOTM_VULKAN_WFC_BACKEND "Use the new Vulkan WFC renderer backend" OFF)
+# Use the new T3DOTM-native Vulkan GraphicsSystem/CommandProcessor instead of the SDK xenos plugin.
+# OFF until VulkanT3dotmRenderer's draw/copy/present are implemented; the shell is still compiled.
+option(T3DOTM_VULKAN_BACKEND "Use the new Vulkan T3DOTM renderer backend" OFF)
 
 if(NOT REXSDK_DIR)
   message(FATAL_ERROR "REXSDK_DIR no esta definido: pasa la ruta del SDK de ReXGlue.")
@@ -98,48 +98,48 @@ if(NOT T3DOTM_VULKAN_GRAPHICS)
   list(APPEND T3DOTM_APP_SOURCES graphics.cpp)
 else()
   # Mesa's libvulkan.a (fossilize_db.c) calls newlib's declared-but-missing flockfile/funlockfile.
-  # The old NVK fix44 build carried these no-op stubs; the WFC tree had dropped them along with NVK.
+  # The old NVK fix44 build carried these no-op stubs; the T3DOTM tree had dropped them along with NVK.
   list(APPEND T3DOTM_APP_SOURCES switch_stdio_lock_stubs.cpp)
-  # VulkanWfc rewrite core (round 2/3): WFC shader-pack loader and descriptor/pipeline layout built from
+  # VulkanT3dotm rewrite core (round 2/3): T3DOTM shader-pack loader and descriptor/pipeline layout built from
   # the reflected SPIR-V bindings. These become part of the new backend; they do not touch the deko3d build.
   list(APPEND T3DOTM_APP_SOURCES
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/wfc_shader_pack.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_descriptor_layout.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_selftest.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_descriptor_selftest.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_final_draw_test.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_renderer.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_graphics_system.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_image.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_formats.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_render_targets.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_commands.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_rt_ops.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_renderer_copiar.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_readback.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_clear_probe.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_resolved_textures.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_renderer_presentar.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_renderer_dibujar.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_vertex_input.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_shader_modules.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_pipeline.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_buffer.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_descriptor_pool.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_rectangle.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_texture_cache.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc/vkwfc_resolve_copy.cpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_shader_pack.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_descriptor_layout.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_selftest.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_descriptor_selftest.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_final_draw_test.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_renderer.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_graphics_system.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_image.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_formats.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_render_targets.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_commands.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_rt_ops.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_renderer_copiar.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_readback.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_clear_probe.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_resolved_textures.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_renderer_presentar.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_renderer_dibujar.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_vertex_input.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_shader_modules.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_pipeline.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_buffer.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_descriptor_pool.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_rectangle.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_texture_cache.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm/t3dotm_vk_resolve_copy.cpp")
 endif()
 add_executable(t3dotm ${T3DOTM_APP_SOURCES})
 target_include_directories(t3dotm PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${REXSDK_DIR}/switch_compat"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-wfc")
+  "${CMAKE_CURRENT_SOURCE_DIR}/../vulkan-t3dotm")
 if(T3DOTM_VULKAN_GRAPHICS)
   target_compile_definitions(t3dotm PRIVATE T3DOTM_BUILD_ATTEMPT=${T3DOTM_BUILD} T3DOTM_THROW_PROBE=1 T3DOTM_VULKAN_GRAPHICS=1)
   if(T3DOTM_VULKAN_PROBES)
     target_compile_definitions(t3dotm PRIVATE T3DOTM_VULKAN_PROBES=1)
   endif()
-  if(T3DOTM_VULKAN_WFC_BACKEND)
-    target_compile_definitions(t3dotm PRIVATE T3DOTM_VULKAN_WFC_BACKEND=1)
+  if(T3DOTM_VULKAN_BACKEND)
+    target_compile_definitions(t3dotm PRIVATE T3DOTM_VULKAN_BACKEND=1)
   endif()
 else()
   target_compile_definitions(t3dotm PRIVATE T3DOTM_BUILD_ATTEMPT=${T3DOTM_BUILD} T3DOTM_THROW_PROBE=1)

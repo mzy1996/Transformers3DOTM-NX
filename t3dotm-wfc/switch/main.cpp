@@ -29,13 +29,13 @@ extern "C" {
 
 #if defined(T3DOTM_VULKAN_GRAPHICS)
 #include <rex/ui/vulkan/provider.h>
-#if defined(T3DOTM_VULKAN_WFC_BACKEND)
-#include "vkwfc_graphics_system.h"
+#if defined(T3DOTM_VULKAN_BACKEND)
+#include "t3dotm_vk_graphics_system.h"
 #endif
-#include "vkwfc_descriptor_selftest.h"
-#include "vkwfc_final_draw_test.h"
-#include "vkwfc_clear_probe.h"
-#include "vkwfc_selftest.h"
+#include "t3dotm_vk_descriptor_selftest.h"
+#include "t3dotm_vk_final_draw_test.h"
+#include "t3dotm_vk_clear_probe.h"
+#include "t3dotm_vk_selftest.h"
 #endif
 
 #if defined(__SWITCH__)
@@ -111,13 +111,13 @@ class T3dotmSwitchApp final : public rex::ReXApp {
 
 #if defined(T3DOTM_VULKAN_GRAPHICS)
 #if defined(T3DOTM_VULKAN_PROBES)
-  // P1 of the VulkanWfc rewrite: exercise our own descriptor/pipeline layout and command recording
+  // P1 of the VulkanT3dotm rewrite: exercise our own descriptor/pipeline layout and command recording
   // on the live NVK device (64x64 triangle, center-pixel readback). The result is appended to the
   // normal log; the old command processor is not used by this test.
   void OnPostSetup() override {
     auto* graphics_system = runtime() ? runtime()->graphics_system() : nullptr;
     if (!graphics_system || !graphics_system->provider()) {
-      REXLOG_ERROR("T3DOTM VulkanWfc probes FAIL: no graphics provider after SetupGuestGpu");
+      REXLOG_ERROR("T3DOTM VulkanT3dotm probes FAIL: no graphics provider after SetupGuestGpu");
       return;
     }
     auto* provider =
@@ -126,42 +126,42 @@ class T3dotmSwitchApp final : public rex::ReXApp {
     const auto pack_path = rex::filesystem::GetExecutableFolder() / "t3dotm-shaders.bin";
     auto log_result = [](const char* name, bool passed, const std::string& text) {
       if (passed) {
-        REXLOG_INFO("T3DOTM VulkanWfc {} PASS: {}", name, text);
+        REXLOG_INFO("T3DOTM VulkanT3dotm {} PASS: {}", name, text);
       } else {
-        REXLOG_ERROR("T3DOTM VulkanWfc {} FAIL: {}", name, text);
+        REXLOG_ERROR("T3DOTM VulkanT3dotm {} FAIL: {}", name, text);
       }
     };
     // A probe can fail at vkQueueSubmit/WaitForFences silently if NVK only reports its channel loss
     // on the next submit. Submit an empty command buffer after each probe to attribute the loss.
     auto check_queue = [&](const char* after) {
       std::string queue_report;
-      const bool queue_ok = t3dotm::vkwfc::CheckVulkanQueueAlive(device, queue_report);
+      const bool queue_ok = t3dotm::vk::CheckVulkanQueueAlive(device, queue_report);
       if (queue_ok) {
-        REXLOG_INFO("T3DOTM VulkanWfc queue-check after {}: OK", after);
+        REXLOG_INFO("T3DOTM VulkanT3dotm queue-check after {}: OK", after);
       } else {
-        REXLOG_ERROR("T3DOTM VulkanWfc queue-check after {} FAILED: {}", after, queue_report);
+        REXLOG_ERROR("T3DOTM VulkanT3dotm queue-check after {} FAILED: {}", after, queue_report);
       }
       return queue_ok;
     };
     std::string report;
-    bool ok = t3dotm::vkwfc::RunVulkanSmokeTest(device, report);
+    bool ok = t3dotm::vk::RunVulkanSmokeTest(device, report);
     log_result("P1 selftest", ok, report);
     check_queue("P1 selftest");
-    ok = t3dotm::vkwfc::RunWfcShaderPackProbe(device, pack_path, report);
+    ok = t3dotm::vk::RunT3dotmShaderPackProbe(device, pack_path, report);
     log_result("shader-pack probe", ok, report);
     check_queue("shader-pack probe");
-    ok = t3dotm::vkwfc::RunWfcPipelineProbe(device, pack_path, report);
+    ok = t3dotm::vk::RunT3dotmPipelineProbe(device, pack_path, report);
     log_result("pipeline probe", ok, report);
     check_queue("pipeline probe");
-    ok = t3dotm::vkwfc::RunVulkanDescriptorBindingTest(device, report);
+    ok = t3dotm::vk::RunVulkanDescriptorBindingTest(device, report);
     log_result("descriptor test", ok, report);
     check_queue("descriptor test");
-    ok = t3dotm::vkwfc::RunWfcFinalDrawTest(device, pack_path, report);
+    ok = t3dotm::vk::RunT3dotmFinalDrawTest(device, pack_path, report);
     log_result("final-draw test", ok, report);
     check_queue("final-draw test");
-    ok = t3dotm::vkwfc::RunVulkanWfcClearProbe(device, report);
-    log_result("WFC clear/readback probe", ok, report);
-    check_queue("WFC clear/readback probe");
+    ok = t3dotm::vk::RunVulkanT3dotmClearProbe(device, report);
+    log_result("T3DOTM clear/readback probe", ok, report);
+    check_queue("T3DOTM clear/readback probe");
   }
 #endif  // T3DOTM_VULKAN_PROBES
 #endif
@@ -203,12 +203,12 @@ class T3dotmSwitchApp final : public rex::ReXApp {
     REXCVAR_SET(anisotropic_override, -1);
     REXCVAR_SET(gamma_render_target_as_unorm16, false);
     REXCVAR_SET(occlusion_query_enable, false);
-#if defined(T3DOTM_VULKAN_WFC_BACKEND)
-    // Runtime-enable switch for the Vulkan WFC rewrite. Until its draw/copy/present are
+#if defined(T3DOTM_VULKAN_BACKEND)
+    // Runtime-enable switch for the Vulkan T3DOTM rewrite. Until its draw/copy/present are
     // implemented this flag is OFF in the normal build; when ON, do not create the old Xenos
     // plug-in VulkanCommandProcessor at all.
     config.gpu_plugin.clear();
-    config.graphics = t3dotm::vkwfc::CreateVulkanWfcGraphicsSystem();
+    config.graphics = t3dotm::vk::CreateVulkanT3dotmGraphicsSystem();
 #else
     config.gpu_plugin = "xenos";
 #endif

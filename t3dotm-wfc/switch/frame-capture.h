@@ -13,7 +13,7 @@
 #include <rex/math.h>
 #include <rex/ui/deko3d/nucleo.h>
 
-namespace wfc::deko {
+namespace t3dotm::deko {
 
 // Store one half-resolution snapshot per selected stage of the same scene frame.
 class FrameCapture {
@@ -106,7 +106,7 @@ class FrameCapture {
         continue;
       }
       dkMemBlockFlushCpuCache(buffer_, sample.offset, sample.row_bytes * sample.height);
-      const auto path = folder / fmt::format("t3dotm-{}-view-{}-{}.ppm", WFC_BUILD_ATTEMPT, sequence_, kStages[slot]);
+      const auto path = folder / fmt::format("t3dotm-{}-view-{}-{}.ppm", T3DOTM_BUILD_ATTEMPT, sequence_, kStages[slot]);
       const uint32_t row_bytes = (sample.width / 2) * 3;
       const uint32_t pixel_stride = sample.row_bytes / sample.width;
       if (slot == uint32_t(Stage::kHdr) && sample.format == DkImageFormat_RGBA16_Float) {
@@ -198,4 +198,4 @@ class FrameCapture {
   uint32_t sequence_ = 0;
 };
 
-}  // namespace wfc::deko
+}  // namespace t3dotm::deko

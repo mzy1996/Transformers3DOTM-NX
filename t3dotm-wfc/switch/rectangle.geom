@@ -3,7 +3,7 @@
 layout(triangles) in;
 layout(triangle_strip, max_vertices = 4) out;
 
-// The WFC vertex pack reserves locations 0-15 for TEXCOORD and 16-21
+// The T3DOTM vertex pack reserves locations 0-15 for TEXCOORD and 16-21
 // for COLOR. Keep the complete interface through the geometry stage.
 layout(location = 0) in vec4 vertex_varyings[][22];
 layout(location = 0) out vec4 raster_varyings[22];

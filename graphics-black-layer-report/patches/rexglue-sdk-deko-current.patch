@@ -872,14 +872,14 @@ index dcd46c7..0015d8d 100644
  }
  
 diff --git a/src/x360/deko/dibujos.cpp b/src/x360/deko/dibujos.cpp
-index e3fb6f1..fb65155 100644
+index e3fb6f1..df236b7 100644
 --- a/src/x360/deko/dibujos.cpp
 +++ b/src/x360/deko/dibujos.cpp
 @@ -89,6 +89,11 @@ namespace gr = rex::graphics;
  namespace xenos = rex::graphics::xenos;
  
  constexpr uint32_t kSpecInvTamanoTex = uint32_t(1) << 9;
-+// WFC shaders guard wfcDecodeTextureGamma with `g_SpecConstants() & 0x400u`; the per-sampler 4-bit gamma masks
++// T3DOTM shaders guard t3dotmDecodeTextureGamma with `g_SpecConstants() & 0x400u`; the per-sampler 4-bit gamma masks
 +// live in shared words 124/125 (bytes 496..503). v84 fills them from the fetch constants' TextureSign fields
 +// (sign_x/y/z/w = kGamma -> bit 0/1/2/3 of the sampler's nibble) and sets the guard bit when any sampler is gamma.
 +constexpr uint32_t kSpecGammaTex = uint32_t(1) << 10;
@@ -893,9 +893,9 @@ index e3fb6f1..fb65155 100644
  constexpr uint32_t kUboBytesVs = 256 * 16;
 -constexpr uint32_t kUboBytesPs = 224 * 16;
 -constexpr uint32_t kUboBytesCompartidas = 31 * 16;
-+// The game uses all 256 Xenos pixel constants (t3dotm-wfc: same size the WFC build expands the SDK to).
++// The game uses all 256 Xenos pixel constants (t3dotm-wfc: same size the T3DOTM build expands the SDK to).
 +constexpr uint32_t kUboBytesPs = 256 * 16;
-+// WFC's translated shaders append per-sampler gamma masks after the 31 original float4s.
++// T3DOTM's translated shaders append per-sampler gamma masks after the 31 original float4s.
 +constexpr uint32_t kUboBytesCompartidas = 32 * 16;
  constexpr uint32_t kTodasLasSalidas = ~0u;
  
@@ -1437,7 +1437,7 @@ index e3fb6f1..fb65155 100644
 +      uint32_t biased_bits = 0;
 +      uint32_t legacy_bits = 0;
 +      // TextureSign is attached to the FETCH SOURCE component, while the shader's
-+      // wfcDecodeTextureGamma mask is indexed by the post-fetch output component.
++      // t3dotmDecodeTextureGamma mask is indexed by the post-fetch output component.
 +      // The image view applies this swizzle before the shader helper runs. Mapping
 +      // sign_x/y/z/w directly to output R/G/B/A therefore gamma-decodes the wrong
 +      // channels whenever the guest fetch swizzle is not identity (common for Xenos

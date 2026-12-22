@@ -10,7 +10,7 @@
 #include <rex/math.h>
 #include <rex/ui/deko3d/nucleo.h>
 
-namespace wfc::deko {
+namespace t3dotm::deko {
 
 // Read the same small region before and after a 1:1 resolve. Read two
 // additional regions so that a black center pixel alone is inconclusive.
@@ -328,4 +328,4 @@ class HdrEdgeTrace {
   bool closed_ = false;
 };
 
-}  // namespace wfc::deko
+}  // namespace t3dotm::deko

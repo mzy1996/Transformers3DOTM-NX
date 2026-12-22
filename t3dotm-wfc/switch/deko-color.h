@@ -10,14 +10,14 @@
 #include <rex/graphics/xenos.h>
 #include <rex/math.h>
 
-namespace wfc::deko {
+namespace t3dotm::deko {
 
 using RenderFormat = rex::graphics::xenos::ColorRenderTargetFormat;
 using ResolveFormat = rex::graphics::xenos::ColorFormat;
 
 // Keep the SDK shader variant flags in the low byte.
 constexpr uint32_t kColorExponentMask = 0xFFFFFF00u;
-// Matches the deko3d pixel shader specialization in tools/wfc_shaders.py.
+// Matches the deko3d pixel shader specialization in tools/t3dotm_shaders.py.
 constexpr uint32_t kSpecTextureGamma = 1u << 10;
 
 constexpr uint32_t kShadowMaskWidth = 520;
@@ -237,4 +237,4 @@ inline std::array<float, 4> DecodeClearColor(RenderFormat format, uint64_t bits)
   return color;
 }
 
-}  // namespace wfc::deko
+}  // namespace t3dotm::deko

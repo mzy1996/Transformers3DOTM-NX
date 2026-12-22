@@ -1,6 +1,6 @@
 # Graphics Investigation Report
 
-## Transformers: Dark of the Moon (Switch): persistent black/missing rendering layer in Deko3D, compared with the Vulkan WFC renderer
+## Transformers: Dark of the Moon (Switch): persistent black/missing rendering layer in Deko3D, compared with the Vulkan renderer renderer
 
 Date: 2026-12-22  
 Scope: graphics only. Startup and repository/build-version history are intentionally omitted.
@@ -15,9 +15,9 @@ The Deko3D build now reaches actual gameplay and has a working final presentatio
 - During gameplay, the environment is often covered by a dark/black layer.
 - After player control begins, many models/triangles become black. The character and HUD remain visible, so the problem is upstream of the HUD/presenter.
 
-The Vulkan WFC renderer is complementary:
+The Vulkan renderer renderer is complementary:
 
-- **Vulkan WFC has no black layer** and shows the full scene geometry.
+- **Vulkan renderer has no black layer** and shows the full scene geometry.
 - **Deko3D has the correct model occlusion/layering** but has the black layer.
 - Vulkan's full-scene visibility was obtained with a depth-`ALWAYS` fallback (v181), which breaks model layering. Porting that directly would lose Deko3D's one correct property.
 
@@ -47,10 +47,10 @@ Evidence images (all in this report folder):
 |---|---|
 | `evidence/images/deko_v208_final_f2280.png` | Deko3D v208 gameplay: character and HUD visible, environment largely black. |
 | `evidence/images/deko_v210_final_f2880.png` | Deko3D v210 later gameplay: bright terrain and character are visible, but large black triangular holes/models remain. |
-| `evidence/images/vulkan_wfc_reference_closeup.jpg` | User-supplied Vulkan WFC close-up: full bright scene, no black layer. |
-| `evidence/images/vulkan_wfc_reference_gameplay.jpg` | User-supplied Vulkan WFC gameplay: full sky/terrain visible, but this renderer has wrong model layering. |
+| `evidence/images/vulkan_reference_closeup.jpg` | User-supplied Vulkan renderer close-up: full bright scene, no black layer. |
+| `evidence/images/vulkan_reference_gameplay.jpg` | User-supplied Vulkan renderer gameplay: full sky/terrain visible, but this renderer has wrong model layering. |
 
-The two user-supplied JPGs were explicitly confirmed to be **Vulkan WFC output, not Deko3D output and not a "known-good Deko3D" reference**.
+The two user-supplied JPGs were explicitly confirmed to be **Vulkan renderer output, not Deko3D output and not a "known-good Deko3D" reference**.
 
 ---
 
@@ -145,9 +145,9 @@ But the user's on-device check says there was **no visual change**, and the v210
 
 ---
 
-## 4. Vulkan WFC comparison (graphics-only history)
+## 4. Vulkan renderer comparison (graphics-only history)
 
-The Vulkan WFC implementation contains important negative and positive evidence:
+The Vulkan renderer implementation contains important negative and positive evidence:
 
 - A missing real 3D LUT texture (`Texture3D` sampler S1, 32x32) caused a major black-screen component (v173 investigation).
 - With real guest depth comparison, several passes still produced black geometry.
@@ -191,10 +191,10 @@ Evidence for:
 Things to verify:
 
 - `kUnsignedBiased`: should be `2*u - 1` (Xenos TextureSign definition in `rex/graphics/xenos.h`).
-- `kGamma`: "linearized when sampled" — verify the exact transfer function and precision used by the Vulkan WFC shader path versus Deko's appended UBO masks.
+- `kGamma`: "linearized when sampled" — verify the exact transfer function and precision used by the Vulkan renderer shader path versus Deko's appended UBO masks.
 - `kSigned`: SNORM paired view path, per-output-channel swizzle mapping, and signed/unsigned fallback behavior.
-- Whether the black triangles use one of these signs; compare the same draw's normalized fetch constants in Vulkan WFC and Deko logs.
-- The HLSL helper is named `wfcDecodeTextureGamma` in the shader source; its implementation and the source rewrite can be compared directly between `vulkan-wfc` and Deko.
+- Whether the black triangles use one of these signs; compare the same draw's normalized fetch constants in Vulkan renderer and Deko logs.
+- Compare the texture-sign decode helper used by the translated HLSL shaders directly between `t3dotm-wfc/vulkan-t3dotm` and Deko.
 
 ### H3. NFSMW-specific deferred-sky guard
 
@@ -233,7 +233,7 @@ This is secondary unless the above depth/texture checks are ruled out.
 |---|---|
 | Deko with depth compare forced to `ALWAYS` (diagnostic only) | If black holes/background disappear: depth rejection. If not: texture/shader/geometry path. |
 | Same, but only for `3C2` scene draws (not all passes) | Narrows whether depth is wrong in the scene pass or in an upstream prepass. |
-| Compare Vulkan WFC and Deko draw state for the same frame/primitive using gamma masks `0x77770` | Finds whether the difference is depth, texture-sign decode, or state translation. |
+| Compare Vulkan renderer and Deko draw state for the same frame/primitive using gamma masks `0x77770` | Finds whether the difference is depth, texture-sign decode, or state translation. |
 | Replace the v196 shader pack with the v97 pack | Known v97 has the black layer too, so this should be treated as a negative control, not a fix. |
 | Disable/generalize the T3DOTM sky guard | Tests whether the specific sky/background ordering is contributing to missing background. |
 
@@ -243,16 +243,20 @@ This is secondary unless the above depth/texture checks are ruled out.
 
 ### Deko3D renderer (current modified copy)
 
-- `repos/rexglue-sdk/src/x360/deko/dibujos.cpp`
+The actual current Deko source files are included here (the source checkout itself is a nested SDK Git repository, so these copies are the tracked review copy):
+
+- `graphics-black-layer-report/source/deko/dibujos.cpp`
   - per-draw state, texture-sign masks, depth state, shadow/sky heuristics.
   - key lines: 1794-1860 (texture sign), 1949-1983 (deferred sky), 2070-2110 (depth state).
-- `repos/rexglue-sdk/src/x360/deko/destinos.cpp`
+- `graphics-black-layer-report/source/deko/destinos.cpp`
   - render targets, resolves, output, frame end/depth clears.
   - key lines: 2422-2446 (v210 all base-000 depth-target clear).
-- `repos/rexglue-sdk/src/x360/deko/texturas.cpp`
+- `graphics-black-layer-report/source/deko/texturas.cpp`
   - texture format mapping, volume/signed view handling, texture upload.
-- `repos/rexglue-sdk/src/x360/deko/geometria.cpp`
+- `graphics-black-layer-report/source/deko/geometria.cpp`
   - geometry buffers.
+
+The same files originate from `repos/rexglue-sdk/src/x360/deko/` in the working checkout.
 
 A diff against the current upstream rexglue-sdk checkout is included at:
 
@@ -262,9 +266,9 @@ patches/rexglue-sdk-deko-current.patch
 
 The current Deko source is an overlay on top of `rexglue/rexglue-sdk` commit `f961303` (`x360: present the most-recent resolved frame ...`).
 
-### Vulkan WFC implementation (included for comparison)
+### Vulkan renderer implementation (included for comparison)
 
-- `t3dotm-wfc/vulkan-wfc/*.cpp` / `*.h` — Vulkan WFC renderer, command processor, targets, descriptor layout, copies, present.
+- `t3dotm-wfc/vulkan-t3dotm/*.cpp` / `*.h` — Vulkan renderer, command processor, targets, descriptor layout, copies, present.
 - `t3dotm-wfc/vulkan-rewrite/IMPLEMENTATION_STATUS.md` — detailed history of the Vulkan depth/visibility experiments (v173-v181 and later).
 - `t3dotm-wfc/switch/main.cpp`, `graphics.cpp`, `CMakeLists.txt` — app shell and build configuration.
 
@@ -288,4 +292,4 @@ v210 differs from v208 only in the Deko depth-target clear loop. The device resu
 
 ## 8. One-sentence ask
 
-**What is the smallest way to make Deko3D match Vulkan WFC's full-scene visibility without using Vulkan's depth-`ALWAYS` behavior, while retaining Deko3D's correct guest-depth occlusion?**
+**What is the smallest way to make Deko3D match Vulkan renderer's full-scene visibility without using Vulkan's depth-`ALWAYS` behavior, while retaining Deko3D's correct guest-depth occlusion?**
