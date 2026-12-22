@@ -241,22 +241,22 @@ This is secondary unless the above depth/texture checks are ruled out.
 
 ## 7. Relevant source files and artifacts
 
-### Deko3D renderer (current modified copy)
+### Deko3D renderer (in the SDK submodule)
 
-The actual current Deko source files are included here (the source checkout itself is a nested SDK Git repository, so these copies are the tracked review copy):
+The current Deko source lives in the `repos/rexglue-sdk` Git submodule (our `mzy1996/rexglue-sdk` fork, branch `t3dotm-switch`, commit `f9e8c5c`):
 
-- `graphics-black-layer-report/source/deko/dibujos.cpp`
+- `repos/rexglue-sdk/src/x360/deko/dibujos.cpp`
   - per-draw state, texture-sign masks, depth state, shadow/sky heuristics.
   - key lines: 1794-1860 (texture sign), 1949-1983 (deferred sky), 2070-2110 (depth state).
-- `graphics-black-layer-report/source/deko/destinos.cpp`
+- `repos/rexglue-sdk/src/x360/deko/destinos.cpp`
   - render targets, resolves, output, frame end/depth clears.
   - key lines: 2422-2446 (v210 all base-000 depth-target clear).
-- `graphics-black-layer-report/source/deko/texturas.cpp`
+- `repos/rexglue-sdk/src/x360/deko/texturas.cpp`
   - texture format mapping, volume/signed view handling, texture upload.
-- `graphics-black-layer-report/source/deko/geometria.cpp`
+- `repos/rexglue-sdk/src/x360/deko/geometria.cpp`
   - geometry buffers.
 
-The same files originate from `repos/rexglue-sdk/src/x360/deko/` in the working checkout.
+The same files are the SDK module contents; do not look for a duplicate under this report folder.
 
 A diff against the current upstream rexglue-sdk checkout is included at:
 

@@ -1,0 +1,4 @@
+[submodule "repos/rexglue-sdk"]
+	path = repos/rexglue-sdk
+	url = https://github.com/mzy1996/rexglue-sdk.git
+	branch = t3dotm-switch

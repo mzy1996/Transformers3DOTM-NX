@@ -1,3 +1,829 @@
+diff --git a/include/rex/x360/deko/frame_probe.h b/include/rex/x360/deko/frame_probe.h
+new file mode 100644
+index 0000000..2e279d8
+--- /dev/null
++++ b/include/rex/x360/deko/frame_probe.h
+@@ -0,0 +1,337 @@
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <cstdio>
++#include <cstdint>
++#include <cstring>
++
++#include <rex/logging.h>
++#include <rex/math.h>
++#include <rex/ui/deko3d/nucleo.h>
++
++namespace t3dotm::deko {
++
++// Read the same small region before and after a 1:1 resolve. Read two
++// additional regions so that a black center pixel alone is inconclusive.
++class FrameProbe {
++ public:
++  bool Empty() const { return count_ == 0; }
++
++  // This XEX renders the 1040-wide HDR geometry pass at EDRAM tile 0x3C2.
++  static bool IsSceneTarget(uint32_t base, uint32_t pitch, uint32_t format) {
++    return base == 0x3C2 && pitch == 1040 && (format == 3 || format == 12);
++  }
++
++  bool WantsSample(uint64_t frame, DkImageFormat format, uint32_t width, uint32_t height) const {
++    return IsProbeFrame(frame) && count_ < samples_.size() &&
++           width >= kSide && height >= kSide &&
++           (format == DkImageFormat_RGBA8_Unorm || format == DkImageFormat_RGBA16_Float ||
++            format == DkImageFormat_RGB10A2_Unorm || format == DkImageFormat_RGBA16_Snorm ||
++            format == DkImageFormat_RGBA16_Unorm);
++  }
++
++  void Record(rex::deko3d::Nucleo& gpu, const char* stage, const DkImage& image, DkImageFormat format,
++              uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
++    if (!EnsureBuffer(gpu)) {
++      return;
++    }
++    const bool half = format == DkImageFormat_RGBA16_Float || format == DkImageFormat_RGBA16_Snorm ||
++                      format == DkImageFormat_RGBA16_Unorm;
++    const uint32_t bytes_per_pixel = half ? 8 : 4;
++    const uint32_t row_bytes = kSide * bytes_per_pixel;
++    const uint32_t offset = count_ * kSampleBytes;
++    dkMemBlockFlushCpuCache(buffer_, offset, kSampleBytes);
++    const auto address = dkMemBlockGetGpuAddr(buffer_) + offset;
++    DkImageView view;
++    dkImageViewDefaults(&view, &image);
++    for (uint32_t patch = 0; patch < kPatches; ++patch) {
++      const uint32_t patch_x = x + (width - kSide) * (patch + 1) / (kPatches + 1);
++      const uint32_t patch_y = y + (height - kSide) * (patch + 1) / (kPatches + 1);
++      const DkImageRect rect{patch_x, patch_y, 0, kSide, kSide, 1};
++      const DkCopyBuf output{address + patch * kPatchBytes, row_bytes, row_bytes * kSide};
++      dkCmdBufCopyImageToBuffer(gpu.comandos(), &view, &rect, &output, 0);
++    }
++    std::snprintf(samples_[count_].stage, sizeof(samples_[count_].stage), "%s", stage);
++    samples_[count_].half = half;
++    ++count_;
++  }
++
++  bool BeginDraw(rex::deko3d::Nucleo& gpu, uint64_t frame, uint64_t vs, uint64_t ps,
++                 uint32_t elements, uint32_t clip, uint32_t depth) {
++    if (!IsProbeFrame(frame) || draw_count_ == draws_.size() || elements < 1) {
++      return false;
++    }
++    for (uint32_t i = 0; i < draw_count_; ++i) {
++      if (draws_[i].vs == vs && draws_[i].ps == ps) {
++        return false;
++      }
++    }
++    if (!EnsureBuffer(gpu)) {
++      return false;
++    }
++    draws_[draw_count_] = {vs, ps, elements, clip, depth};
++    auto* data = static_cast<uint8_t*>(dkMemBlockGetCpuAddr(buffer_));
++    std::memset(data + DrawOffset(), 0, kDrawBytes);
++    dkMemBlockFlushCpuCache(buffer_, DrawOffset(), kDrawBytes);
++    WriteCounters(gpu, DrawOffset());
++    return true;
++  }
++
++  void EndDraw(rex::deko3d::Nucleo& gpu) {
++    WriteCounters(gpu, DrawOffset() + kCounterBytes);
++    ++draw_count_;
++  }
++
++  void Report(rex::deko3d::Nucleo& gpu, uint64_t frame) {
++    if (count_ == 0 && draw_count_ == 0) {
++      return;
++    }
++    gpu.EsperarGpu();
++    dkMemBlockFlushCpuCache(buffer_, 0, kBufferBytes);
++    const auto* data = static_cast<const uint8_t*>(dkMemBlockGetCpuAddr(buffer_));
++    for (uint32_t slot = 0; slot < count_; ++slot) {
++      const auto& sample = samples_[slot];
++      uint32_t nonzero = 0;
++      for (uint32_t patch = 0; patch < kPatches; ++patch) {
++        const auto* pixels = data + slot * kSampleBytes + patch * kPatchBytes;
++        for (uint32_t pixel = 0; pixel < kSide * kSide; ++pixel) {
++          if (sample.half) {
++            const auto* rgb = pixels + pixel * 8;
++            // Treat either sign of half-float zero as black and ignore alpha.
++            nonzero += (rgb[0] | (rgb[1] & 0x7F) | rgb[2] | (rgb[3] & 0x7F) |
++                        rgb[4] | (rgb[5] & 0x7F)) != 0;
++          } else {
++            const auto* rgb = pixels + pixel * 4;
++            nonzero += (rgb[0] | rgb[1] | rgb[2]) != 0;
++          }
++        }
++      }
++      REXLOG_INFO("T3DOTM frame {} {}: {}/{} sampled pixels with nonzero RGB",
++                  frame, sample.stage, nonzero, kPatches * kSide * kSide);
++    }
++    for (uint32_t slot = 0; slot < draw_count_; ++slot) {
++      std::array<uint64_t, kCounters.size()> delta{};
++      const auto* reports = data + kSamples * kSampleBytes + slot * kDrawBytes;
++      bool complete = true;
++      for (uint32_t counter = 0; counter < kCounters.size(); ++counter) {
++        const auto* before = reports + counter * kReportBytes;
++        const auto* after = before + kCounterBytes;
++        complete &= ReadCounter(before + sizeof(uint64_t)) && ReadCounter(after + sizeof(uint64_t));
++        delta[counter] = ReadCounter(after) - ReadCounter(before);
++      }
++      const auto& draw = draws_[slot];
++      if (!complete) {
++        REXLOG_WARN("T3DOTM frame {} HDR draw VS {:016X} PS {:016X}: incomplete GPU counters",
++                    frame, draw.vs, draw.ps);
++        continue;
++      }
++      REXLOG_INFO("T3DOTM frame {} HDR draw VS {:016X} PS {:016X}: {} elements, {} input primitives, "
++                  "{} after clip, {} fragment invocations, {} samples passed, clip {:08X}, depth {:08X}",
++                  frame, draw.vs, draw.ps, draw.elements, delta[0], delta[1], delta[2], delta[3],
++                  draw.clip, draw.depth);
++    }
++    count_ = 0;
++    draw_count_ = 0;
++  }
++
++ private:
++  static bool IsProbeFrame(uint64_t frame) { return frame != 0 && frame % 120 == 0; }
++
++  DkMemBlock EnsureBuffer(rex::deko3d::Nucleo& gpu) {
++    if (!buffer_) {
++      buffer_ = gpu.CrearBloqueLectura(kBufferBytes, "T3DOTM frame diagnostics");
++    }
++    return buffer_;
++  }
++
++  uint32_t DrawOffset() const { return kSamples * kSampleBytes + draw_count_ * kDrawBytes; }
++
++  void WriteCounters(rex::deko3d::Nucleo& gpu, uint32_t offset) const {
++    const auto cmd = gpu.comandos();
++    dkCmdBufBarrier(cmd, DkBarrier_Full, 0);
++    const auto address = dkMemBlockGetGpuAddr(buffer_) + offset;
++    for (uint32_t counter = 0; counter < kCounters.size(); ++counter) {
++      dkCmdBufReportCounter(cmd, kCounters[counter], address + counter * kReportBytes);
++    }
++  }
++
++  static uint64_t ReadCounter(const uint8_t* report) {
++    uint64_t value;
++    std::memcpy(&value, report, sizeof(value));
++    return value;
++  }
++
++  static constexpr uint32_t kSide = 8;
++  static constexpr uint32_t kPatches = 3;
++  static constexpr uint32_t kPatchBytes = kSide * kSide * 8;
++  static constexpr uint32_t kSampleBytes = kPatches * kPatchBytes;
++  struct Sample {
++    char stage[48] = {};
++    bool half = false;
++  };
++  static constexpr uint32_t kSamples = 192;
++  static constexpr uint32_t kDraws = 4;
++  static constexpr std::array kCounters{DkCounter_InputPrimitives, DkCounter_ClipperOutputPrimitives,
++                                         DkCounter_FragmentShaderInvocations, DkCounter_SamplesPassed};
++  static constexpr uint32_t kReportBytes = 16;
++  static constexpr uint32_t kCounterBytes = kCounters.size() * kReportBytes;
++  static constexpr uint32_t kDrawBytes = 2 * kCounterBytes;
++  static constexpr uint32_t kTotalBytes = kSamples * kSampleBytes + kDraws * kDrawBytes;
++  static constexpr uint32_t kBufferBytes =
++      ((kTotalBytes + DK_MEMBLOCK_ALIGNMENT - 1) / DK_MEMBLOCK_ALIGNMENT) * DK_MEMBLOCK_ALIGNMENT;
++  struct Draw {
++    uint64_t vs, ps;
++    uint32_t elements, clip, depth;
++  };
++  std::array<Sample, kSamples> samples_{};
++  std::array<Draw, kDraws> draws_{};
++  DkMemBlock buffer_ = nullptr;
++  uint32_t count_ = 0;
++  uint32_t draw_count_ = 0;
++};
++
++// Sample either side of the observed edges before, during and after the HDR draw sequence.
++class HdrEdgeTrace {
++ public:
++  bool Open() const { return !closed_; }
++  bool Empty() const { return draw_count_ == 0; }
++
++  void Draw(rex::deko3d::Nucleo& gpu, const DkImage& image, uint64_t vs, uint64_t ps, uint32_t depth,
++            uint32_t blend) {
++    if (draw_count_ < draws_.size()) {
++      draws_[draw_count_] = {vs, ps, depth, blend};
++    }
++    ++draw_count_;
++    // Sample small groups at the start, then reduce the frequency for long geometry sequences.
++    const uint32_t interval = draw_count_ <= 128 ? 8 : 32;
++    if (sample_count_ + 1 < sample_draws_.size() && (draw_count_ == 1 || draw_count_ % interval == 0)) {
++      Sample(gpu, image);
++    }
++  }
++
++  void BeforeResolve(rex::deko3d::Nucleo& gpu, const DkImage& image) {
++    if (closed_) {
++      return;
++    }
++    closed_ = true;
++    Sample(gpu, image);
++  }
++
++  void Sample(rex::deko3d::Nucleo& gpu, const DkImage& image) {
++    if (!buffer_) {
++      buffer_ = gpu.CrearBloqueLectura(kBufferBytes, "T3DOTM HDR edge trace");
++    }
++    if (!buffer_ || sample_count_ == sample_draws_.size()) {
++      return;
++    }
++    const uint32_t offset = sample_count_ * kSampleBytes;
++    dkMemBlockFlushCpuCache(buffer_, offset, kSampleBytes);
++    const auto address = dkMemBlockGetGpuAddr(buffer_) + offset;
++    DkImageView view;
++    dkImageViewDefaults(&view, &image);
++    const auto cmd = gpu.comandos();
++    dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image);
++    for (uint32_t index = 0; index < kRegions.size(); ++index) {
++      const auto& rect = kRegions[index];
++      const DkCopyBuf output{address + index * kRegionBytes, rect.width * 8, kRegionBytes};
++      dkCmdBufCopyImageToBuffer(cmd, &view, &rect, &output, 0);
++    }
++    dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image);
++    sample_draws_[sample_count_++] = draw_count_;
++  }
++
++  void Report(rex::deko3d::Nucleo& gpu, uint64_t frame) {
++    if (sample_count_) {
++      gpu.EsperarGpu();
++      dkMemBlockFlushCpuCache(buffer_, 0, sample_count_ * kSampleBytes);
++      const auto* pixels = static_cast<const uint8_t*>(dkMemBlockGetCpuAddr(buffer_));
++      std::array<float, 2> previous_gap{}, max_change{};
++      std::array<uint32_t, 2> widest_step{};
++      for (uint32_t sample = 0; sample < sample_count_; ++sample) {
++        const auto sums = Sums(pixels + sample * kSampleBytes);
++        REXLOG_INFO("T3DOTM HDR edge frame {} draw {}: right inner/outer {:.4f}/{:.4f}, bottom inner/outer {:.4f}/{:.4f}",
++                    frame, sample_draws_[sample], sums[0][0], sums[0][1], sums[1][0], sums[1][1]);
++        for (uint32_t axis = 0; axis < 2; ++axis) {
++          const float gap = sums[axis][1] - sums[axis][0];
++          const float change = std::abs(gap - previous_gap[axis]);
++          if (sample && change > max_change[axis]) {
++            max_change[axis] = change;
++            widest_step[axis] = sample;
++          }
++          previous_gap[axis] = gap;
++        }
++      }
++      for (uint32_t axis = 0; axis < 2; ++axis) {
++        const uint32_t step = widest_step[axis];
++        if (!step) {
++          continue;
++        }
++        const uint32_t first = sample_draws_[step - 1];
++        const uint32_t last = sample_draws_[step];
++        if (first == last) {
++          REXLOG_INFO("T3DOTM HDR edge frame {} {} largest change {:.4f} after draw {} before resolve",
++                      frame, axis == 0 ? "right" : "bottom", max_change[axis], last);
++          continue;
++        }
++        REXLOG_INFO("T3DOTM HDR edge frame {} {} largest change {:.4f} in draws {}-{}", frame,
++                    axis == 0 ? "right" : "bottom", max_change[axis], first + 1, last);
++        const uint32_t end = std::min({last, uint32_t(draws_.size()), first + 32});
++        for (uint32_t index = first; index < end; ++index) {
++          const auto& draw = draws_[index];
++          REXLOG_INFO("T3DOTM HDR edge draw {} VS {:016X} PS {:016X} depth {:08X} blend {:08X}",
++                      index + 1, draw.vs, draw.ps, draw.depth, draw.blend);
++        }
++      }
++    }
++    sample_count_ = 0;
++    draw_count_ = 0;
++    closed_ = false;
++  }
++
++ private:
++  static std::array<std::array<float, 2>, 2> Sums(const uint8_t* data) {
++    std::array<std::array<float, 2>, 2> sums{};
++    for (uint32_t index = 0; index < kRegions.size(); ++index) {
++      const bool vertical = index >= 2;
++      const auto& rect = kRegions[index];
++      for (uint32_t pixel = 0; pixel < rect.width * rect.height; ++pixel) {
++        const uint32_t edge_position = vertical ? pixel / rect.width : pixel % rect.width;
++        if (edge_position >= 12 && edge_position < 20) {
++          continue;  // Leave a gap around the observed boundary and minor filtering shifts.
++        }
++        float brightness = 0.0f;
++        for (uint32_t channel = 0; channel < 3; ++channel) {
++          uint16_t bits;
++          std::memcpy(&bits, data + index * kRegionBytes + pixel * 8 + channel * 2, sizeof(bits));
++          brightness = std::max(brightness, rex::xenos_half_to_float(bits));
++        }
++        sums[vertical][edge_position >= 20] += std::min(brightness, 1.0f) / (2 * 12 * 8);
++      }
++    }
++    return sums;
++  }
++
++  static constexpr std::array kRegions{
++      DkImageRect{944, 72, 0, 32, 8, 1}, DkImageRect{944, 360, 0, 32, 8, 1},
++      DkImageRect{352, 560, 0, 8, 32, 1}, DkImageRect{736, 560, 0, 8, 32, 1},
++  };
++  static constexpr uint32_t kRegionBytes = 32 * 8 * 8;
++  static constexpr uint32_t kSampleBytes = kRegionBytes * kRegions.size();
++  static constexpr uint32_t kSamples = 60;
++  static constexpr uint32_t kBufferBytes = kSampleBytes * kSamples;
++  static_assert(kBufferBytes % DK_MEMBLOCK_ALIGNMENT == 0);
++  struct DrawState {
++    uint64_t vs, ps;
++    uint32_t depth, blend;
++  };
++  std::array<DrawState, 2048> draws_{};
++  std::array<uint32_t, kSamples> sample_draws_{};
++  DkMemBlock buffer_ = nullptr;
++  uint32_t sample_count_ = 0;
++  uint32_t draw_count_ = 0;
++  bool closed_ = false;
++};
++
++}  // namespace t3dotm::deko
+diff --git a/include/rex/x360/deko/rectangle_spirv.h b/include/rex/x360/deko/rectangle_spirv.h
+new file mode 100644
+index 0000000..651bc6d
+--- /dev/null
++++ b/include/rex/x360/deko/rectangle_spirv.h
+@@ -0,0 +1,273 @@
++// RectangleList (Xenos primitive type 8) for the deko3d renderer: a post-VS SPIR-V wrapper that turns the three guest
++// corners of each rectangle into the six host vertices of two triangles, following rexglue's rectangle geometry shader
++// (rotate to the corner opposite the longest XY edge, then extrapolate v3 = (v1 - v0) + v2). Ported from deadpool-nx
++// (app/src/me/masseffect/me_rectangle_spirv.h), with support for DXC-style OpAccessChain on guest inputs: the input
++// variables become Private, so pointer chains derived from them change their result type to the equivalent
++// OpTypePointer Private T and keep working as Private pointers.
++//
++// Each host vertex receives all three guest input records: the stream data is triplicated and the three copies map to
++// the three new input locations of every original input. No geometry shader or per-game shader replacement is needed;
++// unfamiliar interfaces or side effects are rejected instead of silently approximated.
++#pragma once
++
++#include <array>
++#include <cstdint>
++#include <map>
++#include <set>
++#include <vector>
++
++namespace rex::x360 {
++
++struct RectangleShader {
++  std::vector<uint32_t> words;
++  // Original Location, followed by the three new Locations for that input.
++  std::vector<std::array<uint32_t, 4>> inputs;
++};
++
++inline RectangleShader ExpandRectangleShader(const std::vector<uint32_t>& s) {
++  RectangleShader result;
++  if (s.size() < 5 || s[0] != 0x07230203 || s[1] < 0x00010400) return result;
++  struct Var { uint32_t ptr, id, storage, type; };
++  std::vector<Var> vars;
++  std::map<uint32_t, uint32_t> locations, builtins, pointees, private_ptrs;
++  std::map<uint32_t, uint32_t> ptr_storage;  // OpTypePointer result id -> storage class
++  std::map<uint32_t, uint32_t> vectors;
++  uint32_t entry = 0, void_type = 0, int_type = 0, bool_type = 0, float_type = 0, fn_type = 0;
++  size_t functions = 0, first_variable = 0;
++  for (size_t i = 5; i < s.size();) {
++    const uint32_t n = s[i] >> 16, op = s[i] & 65535;
++    if (!n || i + n > s.size()) return {};
++    if (op == 15) { if (entry || s[i+1] != 0) return {}; entry = s[i+2]; }
++    if (op == 19) void_type = s[i+1];
++    if (op == 20) bool_type = s[i+1];
++    if (op == 21 && s[i+2] == 32 && s[i+3] == 1) int_type = s[i+1];
++    if (op == 22 && s[i+2] == 32) float_type = s[i+1];
++    if (op == 23 && s[i+2] == float_type) vectors[s[i+1]] = s[i+3];
++    if (op == 32) {
++      pointees[s[i+1]] = s[i+3];
++      ptr_storage[s[i+1]] = s[i+2];
++      if (s[i+2] == 6) private_ptrs[s[i+3]] = s[i+1];
++    }
++    if (op == 33 && n == 3 && s[i+2] == void_type) fn_type = s[i+1];
++    if (op == 59 && !functions) {
++      if (!first_variable) first_variable = i;
++      vars.push_back({s[i+1], s[i+2], s[i+3], pointees[s[i+1]]});
++    }
++    if (op == 71 && n >= 4) {
++      if (s[i+2] == 30) locations[s[i+1]] = s[i+3];
++      if (s[i+2] == 11) builtins[s[i+1]] = s[i+3];
++    }
++    if (op == 54 && !functions) functions = i;
++    // Memory exports / atomics cannot be duplicated across host invocations.
++    if ((op >= 227 && op <= 242) || op == 99 || op == 4416) return {};
++    i += n;
++  }
++  if (!entry || !void_type || !fn_type || !float_type || !functions) return {};
++  std::vector<Var> inputs, outputs;
++  uint32_t position = 0;
++  for (const auto& v : vars) {
++    if (v.storage == 1) {
++      if (builtins.count(v.id) || !locations.count(v.id) || !vectors.count(v.type)) return {};
++      inputs.push_back(v);
++    } else if (v.storage == 3) {
++      if (!vectors.count(v.type)) return {};
++      if (builtins.count(v.id)) {
++        if (builtins[v.id] != 0 || vectors[v.type] != 4) return {};
++        position = v.id;
++      } else if (!locations.count(v.id)) return {};
++      outputs.push_back(v);
++    } else if (v.storage == 6) {
++      // Persistent private state would need reinitializing for each guest VS.
++      return {};
++    }
++  }
++  if (!position || inputs.size() > 10) return {};
++  std::map<uint32_t, bool> writable;
++  for (const auto& v : outputs) writable[v.id] = true;
++  // SSA pointer values with an Input pointer type: guest input variables, and the pointers derived from them (DXC
++  // emits OpAccessChain for component accesses of an input). Their types are rewritten to Private in the output.
++  std::set<uint32_t> input_ptrs;
++  for (const auto& v : inputs) input_ptrs.insert(v.id);
++  for (size_t i = functions; i < s.size();) {
++    const uint32_t n = s[i] >> 16, op = s[i] & 65535;
++    if (op == 59 && s[i+3] == 7) writable[s[i+2]] = true;
++    if (op == 65 || op == 66 || op == 67 || op == 70) {  // OpAccessChain / InBounds / Ptr / InBoundsPtr
++      const uint32_t rtype = s[i+1], rid = s[i+2], base = s[i+3];
++      const bool tipo_entrada = ptr_storage.count(rtype) && ptr_storage[rtype] == 1;
++      const bool base_entrada = input_ptrs.count(base) != 0;
++      if (tipo_entrada != base_entrada) return {};  // mixed Input/non-Input chain: not a plain guest input access
++      if (tipo_entrada) {
++        input_ptrs.insert(rid);
++      } else if (writable.count(base)) {
++        writable[rid] = true;
++      }
++    } else if (op == 83) {  // OpCopyObject
++      const uint32_t rtype = s[i+1], rid = s[i+2], base = s[i+3];
++      if (ptr_storage.count(rtype) && ptr_storage[rtype] == 1) {
++        if (!input_ptrs.count(base)) return {};
++        input_ptrs.insert(rid);
++      }
++    } else if (op == 245) {  // OpPhi
++      const uint32_t rtype = s[i+1], rid = s[i+2];
++      if (ptr_storage.count(rtype) && ptr_storage[rtype] == 1) {
++        if (n < 5 || (n - 3) % 2) return {};
++        for (uint32_t k = i + 3; k + 1 < i + n; k += 2) {
++          if (!input_ptrs.count(s[k])) return {};
++        }
++        input_ptrs.insert(rid);
++      }
++    } else if (op == 169) {  // OpSelect
++      const uint32_t rtype = s[i+1], rid = s[i+2];
++      if (ptr_storage.count(rtype) && ptr_storage[rtype] == 1) {
++        if (n < 6 || !input_ptrs.count(s[i+4]) || !input_ptrs.count(s[i+5])) return {};
++        input_ptrs.insert(rid);
++      }
++    }
++    if ((op == 62 || op == 63 || op == 64) && !writable.count(s[i+1])) return {};
++    i += n;
++  }
++  uint32_t next = s[3];
++  const auto id = [&]() { return next++; };
++  std::vector<uint32_t> declarations, decorations, wrapper;
++  const auto emit = [](std::vector<uint32_t>& dst, uint32_t op, std::initializer_list<uint32_t> args) {
++    dst.push_back((uint32_t(args.size()+1) << 16) | op);
++    dst.insert(dst.end(), args);
++  };
++  if (!int_type) { int_type = id(); emit(declarations, 21, {int_type, 32, 1}); }
++  if (!bool_type) { bool_type = id(); emit(declarations, 20, {bool_type}); }
++  const uint32_t input_int_ptr = id(), vertex_index = id();
++  emit(declarations, 32, {input_int_ptr, 1, int_type});
++  std::array<uint32_t, 7> ints;
++  for (uint32_t k = 0; k < ints.size(); ++k) { ints[k] = id(); emit(declarations, 43, {int_type, ints[k], k}); }
++  // Every Input pointer type gets its OpTypePointer Private equivalent for the chains derived from guest inputs.
++  std::map<uint32_t, uint32_t> input_private_ptrs;  // original Input pointer type id -> new Private pointer type id
++  for (const auto& [ptr_type, storage] : ptr_storage) {
++    if (storage != 1) continue;
++    const uint32_t pointee = pointees[ptr_type];
++    const auto it = private_ptrs.find(pointee);
++    if (it == private_ptrs.end()) {
++      const uint32_t p = id();
++      private_ptrs[pointee] = p;
++      emit(declarations, 32, {p, 6, pointee});
++      input_private_ptrs[ptr_type] = p;
++    } else {
++      input_private_ptrs[ptr_type] = it->second;
++    }
++  }
++  std::map<uint32_t, std::array<uint32_t, 3>> new_inputs;
++  for (uint32_t k = 0; k < inputs.size(); ++k) {
++    const auto& v = inputs[k];
++    if (!private_ptrs.count(v.type)) {
++      const uint32_t p = id(); private_ptrs[v.type] = p;
++      emit(declarations, 32, {p, 6, v.type});
++    }
++    std::array<uint32_t, 4> mapping{locations[v.id], k*3, k*3+1, k*3+2};
++    result.inputs.push_back(mapping);
++    for (uint32_t c = 0; c < 3; ++c) {
++      const uint32_t ni = id(); new_inputs[v.id][c] = ni;
++      emit(decorations, 71, {ni, 30, mapping[c+1]});
++    }
++  }
++  emit(decorations, 71, {vertex_index, 11, 42});
++  // Put all types/constants before the new global variables.
++  for (const auto& v : inputs)
++    for (uint32_t c = 0; c < 3; ++c) emit(declarations, 59, {v.ptr, new_inputs[v.id][c], 1});
++  emit(declarations, 59, {input_int_ptr, vertex_index, 1});
++  const uint32_t new_entry = id();
++  emit(wrapper, 54, {void_type, new_entry, 0, fn_type});
++  emit(wrapper, 248, {id()});
++  const auto load = [&](uint32_t type, uint32_t pointer) {
++    const uint32_t r = id(); emit(wrapper, 61, {type, r, pointer}); return r;
++  };
++  const auto binary = [&](uint32_t op, uint32_t type, uint32_t a, uint32_t b) {
++    const uint32_t r = id(); emit(wrapper, op, {type, r, a, b});
++    if (op == 129 || op == 131) emit(decorations, 71, {r, 42}); // NoContraction, like rexglue's extrapolation.
++    return r;
++  };
++  const auto select = [&](uint32_t type, uint32_t cond, uint32_t a, uint32_t b) {
++    const uint32_t r = id(); emit(wrapper, 169, {type, r, cond, a, b}); return r;
++  };
++  std::map<uint32_t, std::array<uint32_t, 3>> values;
++  for (uint32_t c = 0; c < 3; ++c) {
++    for (const auto& v : inputs) emit(wrapper, 62, {v.id, load(v.type, new_inputs[v.id][c])});
++    emit(wrapper, 57, {void_type, id(), entry});
++    for (const auto& v : outputs) values[v.id][c] = load(v.type, v.id);
++  }
++  std::array<uint32_t, 3> lengths;
++  for (uint32_t c = 0; c < 3; ++c) {
++    std::array<uint32_t, 2> delta;
++    for (uint32_t axis = 0; axis < 2; ++axis) {
++      const uint32_t a = id(), b = id();
++      emit(wrapper, 81, {float_type, a, values[position][(c+1)%3], axis});
++      emit(wrapper, 81, {float_type, b, values[position][(c+2)%3], axis});
++      const uint32_t d = binary(131, float_type, a, b);
++      delta[axis] = binary(133, float_type, d, d);
++    }
++    lengths[c] = binary(129, float_type, delta[0], delta[1]);
++  }
++  const uint32_t d0 = binary(167, bool_type,
++      binary(186, bool_type, lengths[0], lengths[1]), binary(186, bool_type, lengths[0], lengths[2]));
++  const uint32_t first = select(int_type, d0, ints[0],
++      select(int_type, binary(186, bool_type, lengths[1], lengths[2]), ints[1], ints[2]));
++  const uint32_t local = binary(139, int_type, load(int_type, vertex_index), ints[6]);
++  // Two consistently wound triangles equivalent to strip 0,1,2,3.
++  const uint32_t corner = select(int_type, binary(170, bool_type, local, ints[5]), ints[3],
++      select(int_type, binary(170, bool_type, local, ints[4]), ints[1],
++      select(int_type, binary(170, bool_type, local, ints[3]), ints[2], local)));
++  std::array<uint32_t, 3> rotated;
++  for (uint32_t c = 0; c < 3; ++c) rotated[c] = binary(139, int_type, binary(128, int_type, first, ints[c]), ints[3]);
++  for (const auto& v : outputs) {
++    const auto& vs = values[v.id];
++    const auto at = [&](uint32_t index) {
++      return select(v.type, binary(170, bool_type, index, ints[0]), vs[0],
++          select(v.type, binary(170, bool_type, index, ints[1]), vs[1], vs[2]));
++    };
++    const uint32_t a = at(rotated[0]), b = at(rotated[1]), c = at(rotated[2]);
++    const uint32_t fourth = binary(129, v.type, binary(131, v.type, b, a), c);
++    const uint32_t value = select(v.type, binary(170, bool_type, corner, ints[3]), fourth,
++        select(v.type, binary(170, bool_type, corner, ints[0]), a,
++        select(v.type, binary(170, bool_type, corner, ints[1]), b, c)));
++    emit(wrapper, 62, {v.id, value});
++  }
++  emit(wrapper, 253, {}); emit(wrapper, 56, {});
++  auto& out = result.words;
++  out.assign(s.begin(), s.begin()+5);
++  bool decorated = false;
++  for (size_t i = 5; i < s.size();) {
++    const uint32_t n = s[i] >> 16, op = s[i] & 65535;
++    if (!decorated && (op >= 19 && op <= 39)) {
++      out.insert(out.end(), decorations.begin(), decorations.end()); decorated = true;
++    }
++    if (i == first_variable) out.insert(out.end(), declarations.begin(), declarations.end());
++    const size_t start = out.size();
++    if (op == 71 && new_inputs.count(s[i+1])) {
++      // Input Location and interpolation decorations don't apply to Private.
++    } else {
++      out.insert(out.end(), s.begin()+i, s.begin()+i+n);
++      if (op == 15) {
++        out[start+2] = new_entry;
++        for (const auto& v : inputs) for (uint32_t ni : new_inputs[v.id]) out.push_back(ni);
++        out.push_back(vertex_index);
++        out[start] = (uint32_t(out.size()-start) << 16) | op;
++      } else if (op == 16 && s[i+1] == entry) out[start+1] = new_entry;
++      else if (op == 59 && new_inputs.count(s[i+2])) {
++        out[start+1] = private_ptrs[pointees[s[i+1]]]; out[start+3] = 6;
++      } else if (i >= functions && n >= 2 && input_private_ptrs.count(s[i+1])) {
++        // A pointer-producing instruction (access chain/copy/phi/select) whose type is an Input pointer: the storage
++        // becomes Private when the guest input variables do.
++        out[start+1] = input_private_ptrs[s[i+1]];
++      }
++      if (op == 5 && s[i+1] == entry && n >= 4 && out[start+2] == 0x6E69616D && out[start+3] == 0) {
++        // SPIRV-Cross names the wrapper from OpEntryPoint ("main") and the original entry function from its OpName
++        // (also "main"), producing "function main redefined" and static recursion in GLSL. Rename the original
++        // function; "main" has four characters, so the new name fits in the same OpName instruction.
++        out[start+2] = 0x63723374;  // "t3rc"
++      }
++    }
++    i += n;
++  }
++  out.insert(out.end(), wrapper.begin(), wrapper.end()); out[3] = next;
++  return result;
++}
++
++}  // namespace rex::x360
+diff --git a/include/rex/x360/deko/render.h b/include/rex/x360/deko/render.h
+index 4cffec3..566aeb2 100644
+--- a/include/rex/x360/deko/render.h
++++ b/include/rex/x360/deko/render.h
+@@ -20,6 +20,7 @@
+ #pragma once
+ 
+ #include <deko3d.h>
++#include <rex/graphics/xenos.h>
+ #include <rex/x360/shader_entry.h>
+ #include <rex/x360/render_hooks.h>
+ 
+@@ -35,6 +36,8 @@
+ 
+ #include <rex/ui/deko3d/cache_dksh.h>
+ #include <rex/x360/deko/geometria.h>
++#include <rex/x360/deko/frame_probe.h>
++#include <rex/x360/deko/rectangle_spirv.h>
+ #include <rex/ui/deko3d/nucleo.h>
+ #include <rex/x360/destinos.h>
+ #include <rex/x360/vertices_dedupe.h>
+@@ -56,6 +59,75 @@ namespace rex::x360 {
+ 
+ using ::rex::x360::EntradaShader;
+ 
++// Host deko3d format of a guest Xenos color render target (xenos::ColorRenderTargetFormat). DkImageFormat_None when
++// there is no reliable host equivalent: the draw or the resolve rejects that format instead of substituting another.
++inline DkImageFormat FormatoHostDestinoColor(uint32_t formato) {
++  using F = rex::graphics::xenos::ColorRenderTargetFormat;
++  switch (F(formato)) {
++    case F::k_8_8_8_8:
++    case F::k_8_8_8_8_GAMMA:
++      return DkImageFormat_RGBA8_Unorm;
++    case F::k_2_10_10_10:
++    case F::k_2_10_10_10_AS_10_10_10_10:
++      return DkImageFormat_RGB10A2_Unorm;
++    case F::k_2_10_10_10_FLOAT:
++    case F::k_2_10_10_10_FLOAT_AS_16_16_16_16:
++    case F::k_16_16_16_16_FLOAT:
++      return DkImageFormat_RGBA16_Float;
++    case F::k_16_16_16_16:
++      return DkImageFormat_RGBA16_Snorm;
++    case F::k_16_16:
++      return DkImageFormat_RG16_Snorm;
++    case F::k_16_16_FLOAT:
++      return DkImageFormat_RG16_Float;
++    case F::k_32_FLOAT:
++      return DkImageFormat_R32_Float;
++    case F::k_32_32_FLOAT:
++      return DkImageFormat_RG32_Float;
++    default:
++      return DkImageFormat_None;
++  }
++}
++
++// Host deko3d format of a resolved texture from its guest format (xenos::ColorFormat, RB_COPY_DEST_INFO.copy_dest_format).
++// DkImageFormat_None when there is no reliable host equivalent: the resolve is rejected.
++inline DkImageFormat FormatoHostResueltaColor(uint32_t formato) {
++  using F = rex::graphics::xenos::ColorFormat;
++  switch (F(formato)) {
++    case F::k_8_8_8_8:
++    case F::k_8_8_8_8_A:
++    case F::k_8_8_8_8_AS_16_16_16_16:
++      return DkImageFormat_RGBA8_Unorm;
++    case F::k_2_10_10_10:
++    case F::k_2_10_10_10_AS_16_16_16_16:
++      return DkImageFormat_RGB10A2_Unorm;
++    case F::k_8:
++      return DkImageFormat_R8_Unorm;
++    case F::k_8_8:
++      return DkImageFormat_RG8_Unorm;
++    case F::k_16:
++      return DkImageFormat_R16_Unorm;
++    case F::k_16_16:
++      return DkImageFormat_RG16_Unorm;
++    case F::k_16_16_16_16:
++      return DkImageFormat_RGBA16_Unorm;
++    case F::k_16_FLOAT:
++      return DkImageFormat_R16_Float;
++    case F::k_16_16_FLOAT:
++      return DkImageFormat_RG16_Float;
++    case F::k_16_16_16_16_FLOAT:
++      return DkImageFormat_RGBA16_Float;
++    case F::k_32_FLOAT:
++      return DkImageFormat_R32_Float;
++    case F::k_32_32_FLOAT:
++      return DkImageFormat_RG32_Float;
++    case F::k_32_32_32_32_FLOAT:
++      return DkImageFormat_RGBA32_Float;
++    default:
++      return DkImageFormat_None;
++  }
++}
++
+ // Deferred log from the renderer; the game's hooks decide where it goes (used in RenderDk methods, where hooks_ exists).
+ #define X360_INFORME(...) hooks_.Informe(fmt::format(__VA_ARGS__))
+ 
+@@ -207,7 +279,7 @@ class RenderDk final : public DestinosNativos {
+   // instead of Full ones. rop_sin_barrera_: render target writes since the last barrier that made them visible to
+   // sampling; copia3d_pendiente_: a copy since then, which the next draw or clear waits for.
+   bool Copiar3D(const ImagenDk& origen, uint32_t x0, uint32_t y0, uint32_t ancho, uint32_t alto, ImagenDk& destino,
+-                uint32_t dx, uint32_t dy);
++                uint32_t dx, uint32_t dy, float escala = 1.0f);
+   bool rop_sin_barrera_ = true;
+   bool copia3d_pendiente_ = false;
+   uint64_t copias_3d_ = 0, barreras_fragmentos_ = 0;
+@@ -392,8 +464,9 @@ class RenderDk final : public DestinosNativos {
+   // `valido_hasta`: the last frame the answer holds without asking again (a game texture until its next fingerprint
+   // check; resolved textures and cubemaps, this frame only).
+   uint32_t PrepararTextura(const uint32_t* f, uint16_t tipo_shader, uint32_t& ancho, uint32_t& alto, bool& puntual,
+-                           uint64_t& valido_hasta);
+-  uint32_t VistaDe(const ImagenDk& imagen, uint32_t swizzle_guest, uint16_t swizzle_host);
++                           uint64_t& valido_hasta, uint32_t& ranura_firmada);
++  uint32_t VistaDe(const ImagenDk& imagen, uint32_t swizzle_guest, uint16_t swizzle_host,
++                   DkImageFormat formato_vista = DkImageFormat_None);
+   uint32_t SamplerDe(const uint32_t* f, bool puntual);
+   uint32_t VaciaDe(uint16_t tipo_shader) const;
+   bool LeerNivel(uint64_t direccion, bool mosaico, uint32_t pitch_bloques, uint64_t fila_bytes, const FormatoDk& tf,
+@@ -419,9 +492,17 @@ class RenderDk final : public DestinosNativos {
+   uint64_t serie_imagenes_ = 0;
+ 
+   // Render targets, resolved textures
+-  std::unordered_map<uint64_t, ImagenDk> destinos_;
+-  std::unordered_map<uint64_t, ImagenDk> profundidades_;
+-  std::unordered_map<uint32_t, Resuelta> resueltas_;
++std::unordered_map<uint64_t, ImagenDk> destinos_;
++std::unordered_map<uint64_t, ImagenDk> profundidades_;
++std::unordered_map<uint32_t, Resuelta> resueltas_;
++// v95: the game resolves 1E1g12 into the shared 1040x592 temp and, normally, then resolves 1E1g3 (the 3C2 scene
++// copy) into that same temp just before the 3D5f2 grading pass. In the wedge frames that second resolve does not
++// happen and the temp keeps the bright 1E1g12 content. Remember the first destination so we can do the missing
++// scene resolve before 3D5f2 (see Dibujar).
++uint32_t ultima_resuelta_1e1g12_ = 0;
++uint64_t ultima_resuelta_1e1g12_fotograma_ = 0;
++bool falta_resuelta_escena_ = false;
++uint64_t escena_resuelta_inyectada_ = 0;
+   // Read-backs: kBytesLecturaRanura per work slot in one CPU-cached, GPU-uncached block
+   std::vector<LecturasRanura> lecturas_;
+   DkMemBlock lectura_bloque_ = nullptr;
+@@ -480,7 +561,7 @@ class RenderDk final : public DestinosNativos {
+     uint64_t fotograma = UINT64_MAX;
+     uint64_t valido_hasta = 0;
+     uint64_t generacion = 0;
+-    uint32_t ranura = 0, sampler = 0, ancho = 0, alto = 0;
++    uint32_t ranura = 0, ranura_firmada = 0, sampler = 0, ancho = 0, alto = 0;
+   };
+   std::array<CacheFetch, 512> cache_fetch_{};
+   uint64_t generacion_texturas_ = 1;  // goes up when a resolved texture appears or changes size
+@@ -522,6 +603,19 @@ class RenderDk final : public DestinosNativos {
+   const EntradaShader* entrada_vs_ = nullptr;
+   uint64_t entrada_generacion_ = UINT64_MAX;
+   const EntradaVerticesDk* entrada_actual_ = nullptr;
++  // RectangleList (type 8): the guest VS wrapped by generated SPIR-V (rectangle_spirv.h) and the expanded vertex
++  // input (every guest input replicated to its three new Locations, bindings with stride * 3). Built lazily, kept
++  // alive for the shader and descriptor caches.
++  struct VsRectangulo {
++    RectangleShader expansion;
++    EntradaShader entrada;  // copy of the guest VS; its spirv points to expansion.words
++    bool fallo = false;
++  };
++  std::unordered_map<const EntradaShader*, std::unique_ptr<VsRectangulo>> rectangulos_;
++  std::unordered_map<const EntradaVerticesDk*, std::unique_ptr<EntradaVerticesDk>> entradas_rectangulo_;
++  std::unordered_set<const EntradaVerticesDk*> entradas_rectangulo_fallidas_;
++  VsRectangulo* RectanguloDe(const EntradaShader& original);
++  const EntradaVerticesDk* EntradaRectangulo(const EntradaVerticesDk& original, const RectangleShader& expansion);
+ 
+   // What the draw path has emitted in the current command list
+   struct Grabado {
+@@ -617,6 +711,7 @@ class RenderDk final : public DestinosNativos {
+     uint32_t dir_coches = 0;
+     std::array<uint32_t, 96> fetch{};
+     std::array<DkResHandle, 32> texturas{};
++    uint16_t vistas_firmadas = 0;
+     uint32_t n_texturas = 0;
+     std::array<uint32_t, 32> inversos{};
+     std::array<uint32_t, 4> tex0{};
+@@ -652,12 +747,12 @@ class RenderDk final : public DestinosNativos {
+   uint64_t bloques_trabajo_ = UINT64_MAX;
+   DkGpuAddr bloque_vs_ = 0, bloque_ps_ = 0, bloque_compartidas_ = 0;
+   std::array<uint32_t, 1024> sombra_vs_{};  // 256 registers
+-  std::array<uint32_t, 896> sombra_ps_{};   // 224 registers
++  std::array<uint32_t, 1024> sombra_ps_{};  // 256 registers
+   std::array<uint32_t, 128> sombra_compartidas_{};
+   uint64_t bloque_vs_generacion_ = UINT64_MAX, bloque_ps_generacion_ = UINT64_MAX;
+   uint32_t bloque_vs_cubierto_ = 0, bloque_ps_cubierto_ = 0;  // bytes compared at that generation
+   uint64_t registros_empujados_ = 0, empujes_ = 0, informe_registros_empujados_ = 0, informe_empujes_ = 0;
+-  static constexpr uint32_t kPalabrasCompartidas = 124;  // 31 float4: what the deko3d library declares
++  static constexpr uint32_t kPalabrasCompartidas = 128;  // 32 float4: T3DOTM appends per-sampler gamma masks
+   uint32_t compartidas_previas_[kPalabrasCompartidas] = {};
+   DkGpuAddr compartidas_gpu_ = 0;
+   uint64_t compartidas_trabajo_ = UINT64_MAX;
+@@ -698,6 +793,12 @@ class RenderDk final : public DestinosNativos {
+   uint64_t informe_gpu_ns_ = 0, informe_gpu_trabajos_ = 0, informe_espera_ns_ = 0, informe_saltados_ = 0;
+   uint64_t informe_z_temprana_ = 0;
+   std::array<uint64_t, kGpuCategorias> informe_categorias_{};
++  t3dotm::deko::FrameProbe probe_;  // v58 bring-up: nonzero-pixel samples of the HDR target and final source
++  DkMemBlock probe_ppm_ = nullptr;  // v63 bring-up: tiny (128x72) final-source PPM crop, allocated only after gameplay starts
++  uint32_t probe_ppm_capturas_ = 0;
++  std::unordered_map<uint64_t, uint32_t> probe_dibujos_por_pase_;  // v65: draw counts per render target/pass
++  DkMemBlock probe_depth_ = nullptr;  // v69: small D24S8 depth read-back block (3 patches of 8x8)
++  uint32_t probe_pase_activo_ = 0;  // v72: 1 = 3C2 color pass aggregate counters, 2 = depth-only 1040 pass
+ };
+ 
+ std::unique_ptr<DestinosNativos> CrearDestinosDeko3d(deko::ProveedorDeko3d* proveedor, rex::memory::Memory* memoria,
 diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
 index dcd46c7..0015d8d 100644
 --- a/src/x360/deko/destinos.cpp
@@ -872,7 +1698,7 @@ index dcd46c7..0015d8d 100644
  }
  
 diff --git a/src/x360/deko/dibujos.cpp b/src/x360/deko/dibujos.cpp
-index e3fb6f1..df236b7 100644
+index e3fb6f1..1ca5169 100644
 --- a/src/x360/deko/dibujos.cpp
 +++ b/src/x360/deko/dibujos.cpp
 @@ -89,6 +89,11 @@ namespace gr = rex::graphics;
@@ -893,7 +1719,7 @@ index e3fb6f1..df236b7 100644
  constexpr uint32_t kUboBytesVs = 256 * 16;
 -constexpr uint32_t kUboBytesPs = 224 * 16;
 -constexpr uint32_t kUboBytesCompartidas = 31 * 16;
-+// The game uses all 256 Xenos pixel constants (t3dotm-wfc: same size the T3DOTM build expands the SDK to).
++// The game uses all 256 Xenos pixel constants (T3DOTM: same size the T3DOTM build expands the SDK to).
 +constexpr uint32_t kUboBytesPs = 256 * 16;
 +// T3DOTM's translated shaders append per-sampler gamma masks after the 31 original float4s.
 +constexpr uint32_t kUboBytesCompartidas = 32 * 16;
