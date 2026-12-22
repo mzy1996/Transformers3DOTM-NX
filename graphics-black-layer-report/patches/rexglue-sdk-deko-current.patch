@@ -1,0 +1,2086 @@
+diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
+index dcd46c7..0015d8d 100644
+--- a/src/x360/deko/destinos.cpp
++++ b/src/x360/deko/destinos.cpp
+@@ -13,6 +13,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstdio>
+ #include <cstring>
+ #include <filesystem>
+ #include <fstream>
+@@ -88,12 +89,12 @@ REXCVAR_DEFINE_BOOL(nfsmw_dk_compresion_color, true, "NFSMW",
+                     "deko3d: los destinos de color con compresion por hardware (DkImageFlags_HwCompression), como "
+                     "SwitchWakerHD. false = sin comprimir")
+     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+-REXCVAR_DEFINE_INT32(nfsmw_dk_subida_mb, 32, "NFSMW",
++REXCVAR_DEFINE_INT32(nfsmw_dk_subida_mb, 8, "NFSMW",
+                      "deko3d: MB del anillo de subida por ranura de trabajo (vertices, indices, constantes y "
+                      "texturas). Si un fotograma no cabe se envia y sigue en la siguiente ranura")
+     .range(8, 128)
+     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+-REXCVAR_DEFINE_INT32(nfsmw_dk_perfil_gpu_s, 20, "NFSMW",
++REXCVAR_DEFINE_INT32(nfsmw_dk_perfil_gpu_s, 0, "NFSMW",
+                      "deko3d: cada cuantos segundos se mide un fotograma dibujo a dibujo en la GPU (una marca de tiempo "
+                      "antes y despues de cada dibujo; ese fotograma va algo mas lento) para el informe de pases y "
+                      "shaders mas caros. 0 = nunca");
+@@ -104,7 +105,7 @@ REXCVAR_DEFINE_BOOL(nfsmw_dk_perfil_variantes, true, "NFSMW",
+                     "deko3d: en el fotograma medido, los dibujos a pantalla completa con texturas que se pueden repetir "
+                     "se dibujan ademas con el sampler 0, con texturas vacias de 1x1 y escribiendo solo el destino 0, "
+                     "antes de su copia real: que parte de su coste es el muestreo, la lectura o la salida");
+-REXCVAR_DEFINE_INT32(nfsmw_dk_geometria_mb, 64, "NFSMW",
++REXCVAR_DEFINE_INT32(nfsmw_dk_geometria_mb, 16, "NFSMW",
+                      "deko3d: MB para los vertices e indices que se repiten entre fotogramas (nfsmw_dk_geometria.h): "
+                      "un rango visto dos veces con el mismo contenido (XXH3) se queda y los dibujos siguientes lo usan "
+                      "sin copiarlo ni convertirlo. 0 = apagado, todo al anillo como antes")
+@@ -271,10 +272,11 @@ constexpr const char* kFsCopiaColor = R"(#version 460
+ layout(binding = 0) uniform sampler2D origen;
+ layout(std140, binding = 0) uniform Copia {
+   ivec4 desplazamiento;
++  vec4 escala;
+ } copia;
+ layout(location = 0) out vec4 color;
+ void main() {
+-  color = texelFetch(origen, ivec2(gl_FragCoord.xy) + copia.desplazamiento.xy, 0);
++  color = texelFetch(origen, ivec2(gl_FragCoord.xy) + copia.desplazamiento.xy, 0) * copia.escala.x;
+ }
+ )";
+ constexpr const char* kFsCopiaProfundidad = R"(#version 460
+@@ -290,6 +292,69 @@ void main() {
+ constexpr uint32_t kRampaExacta = 1, kRampaGraduacion = 2, kRampaFxaa = 4;
+ constexpr uint32_t kBytesUboRampa = 4 * 16;  // mezcla, efectos, desplazamiento, inverso (the ramp is a texture)
+ 
++// RB_COLOR_CLEAR (low 32 bits) + RB_COLOR_CLEAR_LO (high) as a float clear value for the host format that
++// FormatoHostDestinoColor gives for that guest format (the Vulkan path's clear decode, render_target_cache.cpp).
++void DecodificarColorBorrado(uint32_t formato, uint64_t valor, float salida[4]) {
++  using F = rex::graphics::xenos::ColorRenderTargetFormat;
++  salida[0] = salida[1] = salida[2] = 0.0f;
++  salida[3] = 1.0f;
++  switch (F(formato)) {
++    case F::k_8_8_8_8:
++    case F::k_8_8_8_8_GAMMA:
++      for (uint32_t j = 0; j < 4; ++j) {
++        salida[j] = float((valor >> (j * 8)) & 0xFF) * (1.0f / 255.0f);
++      }
++      break;
++    case F::k_2_10_10_10:
++    case F::k_2_10_10_10_AS_10_10_10_10:
++      for (uint32_t j = 0; j < 3; ++j) {
++        salida[j] = float((valor >> (j * 10)) & 0x3FF) * (1.0f / 0x3FF);
++      }
++      salida[3] = float((valor >> 30) & 0x3) * (1.0f / 0x3);
++      break;
++    case F::k_2_10_10_10_FLOAT:
++    case F::k_2_10_10_10_FLOAT_AS_16_16_16_16:
++      for (uint32_t j = 0; j < 3; ++j) {
++        salida[j] = rex::graphics::xenos::Float7e3To32(uint32_t(valor >> (j * 10)) & 0x3FF);
++      }
++      salida[3] = float((valor >> 30) & 0x3) * (1.0f / 0x3);
++      break;
++    case F::k_16_16:
++    case F::k_16_16_FLOAT:
++      for (uint32_t j = 0; j < 2; ++j) {
++        const uint16_t componente = uint16_t(valor >> (j * 16));
++        salida[j] = formato == uint32_t(F::k_16_16_FLOAT)
++                        ? rex::xenos_half_to_float(componente)
++                        : std::max(float(int16_t(componente)) * (1.0f / 32767.0f), -1.0f);
++      }
++      break;
++    case F::k_16_16_16_16:
++    case F::k_16_16_16_16_FLOAT:
++      for (uint32_t j = 0; j < 4; ++j) {
++        const uint16_t componente = uint16_t(valor >> (j * 16));
++        salida[j] = formato == uint32_t(F::k_16_16_16_16_FLOAT)
++                        ? rex::xenos_half_to_float(componente)
++                        : std::max(float(int16_t(componente)) * (1.0f / 32767.0f), -1.0f);
++      }
++      break;
++    case F::k_32_FLOAT: {
++      const uint32_t componente = uint32_t(valor);
++      std::memcpy(&salida[0], &componente, sizeof(componente));
++      break;
++    }
++    case F::k_32_32_FLOAT: {
++      const uint32_t componentes[2] = {uint32_t(valor), uint32_t(valor >> 32)};
++      std::memcpy(salida, componentes, sizeof(componentes));
++      break;
++    }
++    default:
++      for (uint32_t j = 0; j < 4; ++j) {
++        salida[j] = float((valor >> (j * 8)) & 0xFF) * (1.0f / 255.0f);
++      }
++      break;
++  }
++}
++
+ }  // namespace
+ 
+ // ---- Construction
+@@ -301,8 +366,8 @@ RenderDk::RenderDk(deko::ProveedorDeko3d& proveedor, rex::memory::Memory* memori
+   config.mb_subida = uint32_t(REXCVAR_GET(nfsmw_dk_subida_mb));
+   config.kb_comandos = 2048;
+   config.kb_previos = 512;
+-  config.mb_codigo = 16;
+-  config.mb_trozo_imagenes = 32;
++  config.mb_codigo = 8;
++  config.mb_trozo_imagenes = 8;
+   config.descriptores_imagen = 8192;
+   config.descriptores_sampler = 1024;
+   nucleo_.Crear(proveedor_.dispositivo(), config);
+@@ -382,6 +447,9 @@ void RenderDk::AsegurarTrabajo() {
+     return;
+   }
+   nucleo_.EmpezarTrabajo(++trabajo_);
++  if (trabajo_ >= 400 && trabajo_ <= 520) {
++    REXLOG_INFO("[dk] trabajo {} abierto (ranura {})", trabajo_, trabajo_ % kRanuras);
++  }
+   // The descriptors freed the last time this slot was recorded: its fence has just been waited for. The same for
+   // the read-backs recorded then, if Presentar has not written them yet.
+   auto& libres = descriptores_por_liberar_[trabajo_ % kRanuras];
+@@ -426,6 +494,9 @@ void RenderDk::CerrarTrabajo() {
+   }
+   MarcarGpu(kGpuFin);
+   nucleo_.TerminarTrabajo();
++  if (trabajo_ >= 400 && trabajo_ <= 520) {
++    REXLOG_INFO("[dk] trabajo {} cerrado y enviado (ranura {})", trabajo_, trabajo_ % kRanuras);
++  }
+ }
+ 
+ void RenderDk::MarcarGpu(uint32_t categoria) {
+@@ -529,7 +600,7 @@ void RenderDk::AntesDe3D() {
+ }
+ 
+ bool RenderDk::Copiar3D(const ImagenDk& origen, uint32_t x0, uint32_t y0, uint32_t ancho, uint32_t alto,
+-                        ImagenDk& destino, uint32_t dx, uint32_t dy) {
++                        ImagenDk& destino, uint32_t dx, uint32_t dy, float escala) {
+   const bool z = destino.profundidad;
+   if (!vs_salida_valido_ || !(z ? fs_copia_profundidad_valido_ : fs_copia_color_valido_)) {
+     return false;
+@@ -542,6 +613,8 @@ bool RenderDk::Copiar3D(const ImagenDk& origen, uint32_t x0, uint32_t y0, uint32
+   }
+   const int32_t desplazamiento[4] = {int32_t(x0) - int32_t(dx), int32_t(y0) - int32_t(dy), 0, 0};
+   std::memcpy(ubo.cpu, desplazamiento, sizeof(desplazamiento));
++  const float escalas[4] = {escala, escala, escala, escala};  // vec4 escala at offset 16 (std140)
++  std::memcpy(ubo.cpu + 16, escalas, sizeof(escalas));
+   const uint32_t ranura = VistaDe(origen, 0x688, z ? 0 /* RRRR */ : 0x688);
+   DkCmdBuf cmd = nucleo_.comandos();
+   MarcarGpu(kGpuCopias);
+@@ -669,8 +742,10 @@ void RenderDk::DestruirImagen(ImagenDk& imagen) {
+ void RenderDk::PrepararDestino(ImagenDk& imagen) {
+   AsegurarTrabajo();
+   MarcarGpu(kGpuBorrados);
+-  // The values as the game's clears write them: color 0, and depth 1.0 with stencil 0 as RB_DEPTH_CLEAR.
+-  borrado_previo_[imagen.serie] = {imagen.profundidad ? uint64_t(0xFFFFFF00u) : 0, dibujados_};
++  // v70: this game never issues a depth clear through RB_COPY_CONTROL (v68/v69: no depth-clear request at all) and
++  // its depth test is GreaterEqual (v66) with a reversed viewport depth range 1..0 (v67). A new depth target cleared
++  // to 1.0 therefore rejects every fragment; clear new depth targets to 0.0 (far plane in reversed Z) instead.
++  borrado_previo_[imagen.serie] = {0, dibujados_};
+   EmitirCieloPendiente();
+   AntesDe3D();
+   DkCmdBuf cmd = nucleo_.comandos();
+@@ -678,13 +753,13 @@ void RenderDk::PrepararDestino(ImagenDk& imagen) {
+   const DkScissor tijera = {0, 0, imagen.ancho, imagen.alto};
+   imagen.alto_borrado = imagen.alto;
+   imagen.banda_sucia = false;
+-  imagen.borrado_z = 1.0f;
++  imagen.borrado_z = 0.0f;
+   imagen.borrado_estencil = 0;
+   std::fill(std::begin(imagen.borrado_color), std::end(imagen.borrado_color), 0.0f);
+   if (imagen.profundidad) {
+     dkCmdBufBindRenderTargets(cmd, nullptr, 0, &vista);
+     dkCmdBufSetScissors(cmd, 0, &tijera, 1);
+-    dkCmdBufClearDepthStencil(cmd, true, 1.0f, 0xFF, 0);
++    dkCmdBufClearDepthStencil(cmd, true, 0.0f, 0xFF, 0);
+   } else {
+     dkCmdBufBindRenderTarget(cmd, &vista, nullptr);
+     dkCmdBufSetScissors(cmd, 0, &tijera, 1);
+@@ -709,7 +784,12 @@ ImagenDk* RenderDk::DestinoColor(uint32_t base, uint32_t formato, uint32_t pitch
+   if (REXCVAR_GET(nfsmw_dk_compresion_color)) {
+     flags |= DkImageFlags_HwCompression;
+   }
+-  if (!CrearImagen(imagen, DkImageType_2D, DkImageFormat_RGBA8_Unorm, pitch, alto, 1, 1, flags, "destino de color")) {
++  const DkImageFormat formato_host = FormatoHostDestinoColor(formato);
++  if (formato_host == DkImageFormat_None) {
++    Rechazar(200 + formato, "formato de destino de color todavia no soportado");
++    return nullptr;
++  }
++  if (!CrearImagen(imagen, DkImageType_2D, formato_host, pitch, alto, 1, 1, flags, "destino de color")) {
+     Rechazar(8, "no se pudo crear un destino de render");
+     return nullptr;
+   }
+@@ -750,7 +830,11 @@ RenderDk::Resuelta* RenderDk::ObtenerResuelta(uint32_t base, uint32_t ancho, uin
+     Rechazar(9, "copia a una textura de tamano 0");
+     return nullptr;
+   }
+-  const DkImageFormat formato_host = profundidad ? DkImageFormat_Z24S8 : DkImageFormat_RGBA8_Unorm;
++  const DkImageFormat formato_host = profundidad ? DkImageFormat_Z24S8 : FormatoHostResueltaColor(formato);
++  if (formato_host == DkImageFormat_None) {
++    Rechazar(500 + formato, "formato de textura resuelta todavia no soportado");
++    return nullptr;
++  }
+   if (auto it = resueltas_.find(base); it != resueltas_.end()) {
+     Resuelta& r = it->second;
+     if (r.imagen.ancho == ancho && r.imagen.alto == alto && r.imagen.formato == formato_host) {
+@@ -894,6 +978,13 @@ bool RenderDk::Copiar(const RegistrosCopia& reg) {
+   const bool copiar =
+       comando == uint32_t(xenos::CopyCommand::kRaw) || comando == uint32_t(xenos::CopyCommand::kConvert);
+   const uint32_t pitch = reg.rb_surface_info & 0x3FFF;
++  if (fotograma_ != 0 && (fotograma_ % 120) == 0) {
++    const uint32_t info_fuente = origen < 4 ? reg.rb_color_info[origen] : reg.rb_depth_info;
++    REXLOG_INFO("T3DOTM frame {} copy-call: control {:08X} origen {} pitch {} src_info {:08X} dest_base {:08X} "
++                "dest_info {:08X} dest_pitch {:08X}",
++                fotograma_, control, origen, pitch, info_fuente, reg.rb_copy_dest_base, reg.rb_copy_dest_info,
++                reg.rb_copy_dest_pitch);
++  }
+   if (origen >= xenos::kMaxColorRenderTargets) {
+     // From depth (IsClearingColor: a depth source clears no color).
+     if (copiar) {
+@@ -906,8 +997,7 @@ bool RenderDk::Copiar(const RegistrosCopia& reg) {
+   }
+   const uint32_t info_color = reg.rb_color_info[origen];
+   const uint32_t formato_color = (info_color >> 16) & 0xF;
+-  if (formato_color != uint32_t(xenos::ColorRenderTargetFormat::k_8_8_8_8) &&
+-      formato_color != uint32_t(xenos::ColorRenderTargetFormat::k_8_8_8_8_GAMMA)) {
++  if (FormatoHostDestinoColor(formato_color) == DkImageFormat_None) {
+     return Rechazar(100 + formato_color, "formato de destino de render todavia no soportado");
+   }
+   int32_t x0, y0, x1, y1;
+@@ -920,16 +1010,25 @@ bool RenderDk::Copiar(const RegistrosCopia& reg) {
+   }
+   DkCmdBuf cmd = nucleo_.comandos();
+   if (copiar) {
++    if (fotograma_ != 0 && (fotograma_ % 120) == 0 && (info_color & 0xFFF) == 0x3C2) {
++      REXLOG_INFO("T3DOTM frame {} copy3C2: control {:08X} borrar_color {} destino_base {:08X}", fotograma_, control,
++                  borrar_color, reg.rb_copy_dest_base);
++    }
+     const uint32_t info_destino = reg.rb_copy_dest_info;
+     const uint32_t formato_destino = (info_destino >> 7) & 0x3F;
++    // RB_COPY_DEST_INFO.copy_dest_exp_bias (6-bit signed at bit 16): the resolve scales the color by 2^bias.
++    const int32_t exp_bias = int32_t(info_destino << 10) >> 26;
++    // v97: v96 set this to 1.0 on the theory that the texture-fetch exp_adjust was missing. The v96 log shows every
++    // post-process sampler's fetch exp_adjust is 0 (S0=...e0, S1...e0, ...), so that theory was wrong: the -3 is
++    // really part of the hardware pipeline. Restore the 2^exp_bias scale exactly as v95.
++    const float escala = std::exp2(float(exp_bias));
++    const bool sesgado = exp_bias != 0;
+     Resuelta* resuelta = nullptr;
+     uint32_t dx = 0, dy = 0;
+     uint32_t base_resuelta = 0;
+     if ((info_destino >> 3) & 0x1) {
+       Rechazar(3, "copia a textura 3D o array: todavia no");
+-    } else if (formato_destino != uint32_t(xenos::ColorFormat::k_8_8_8_8) &&
+-               formato_destino != uint32_t(xenos::ColorFormat::k_8_8_8_8_A) &&
+-               formato_destino != uint32_t(xenos::ColorFormat::k_8_8_8_8_AS_16_16_16_16)) {
++    } else if (FormatoHostResueltaColor(formato_destino) == DkImageFormat_None) {
+       Rechazar(200 + formato_destino, "formato de copia todavia no soportado");
+     } else {
+       const uint32_t pitch_destino = reg.rb_copy_dest_pitch & 0x3FFF;
+@@ -968,14 +1067,19 @@ bool RenderDk::Copiar(const RegistrosCopia& reg) {
+       const int32_t maximo_lectura = REXCVAR_GET(nfsmw_nativo_leer_resueltas_texels);
+       const bool se_lee = maximo_lectura > 0 && uint64_t(ancho) * alto <= uint64_t(maximo_lectura);
+       static const bool frontal_perezoso = REXCVAR_GET(nfsmw_nativo_frontal_perezoso);
+-      const bool frontal = frontal_perezoso && !frontal_apagado_ && base_resuelta == ultimo_frontal_ && !encoger &&
+-                           !se_lee && x0 == 0 && y0 == 0 && dx == 0 && dy == 0 && ancho == resuelta->imagen.ancho &&
+-                           alto == resuelta->imagen.alto;
++      // The lazy front buffer paints from the target without a copy (escala 1): not when this resolve is biased.
++      const bool frontal = frontal_perezoso && !frontal_apagado_ && !sesgado && base_resuelta == ultimo_frontal_ &&
++                           !encoger && !se_lee && x0 == 0 && y0 == 0 && dx == 0 && dy == 0 &&
++                           ancho == resuelta->imagen.ancho && alto == resuelta->imagen.alto;
+       // What the resolve reads must be there: the useful area grows to it, a pending clear is done, the band too.
+       if (y1 > 0) {
+         destino_render->alto_usado =
+             std::max(destino_render->alto_usado, std::min(uint32_t(y1), destino_render->alto));
+       }
++      if (fotograma_ != 0 && (fotograma_ % 120) == 0 && (info_color & 0xFFF) == 0x3C2) {
++        REXLOG_INFO("T3DOTM frame {} resolve-3C2: dest {:08X} x {} y {} w {} h {} borrado_pendiente {}", fotograma_,
++                    base_resuelta, x0, y0, ancho, alto, destino_render->borrado_pendiente);
++      }
+       HacerBorradoPendiente(*destino_render);
+       CompletarBanda(*destino_render, uint32_t(std::max(y1, 0)), false, 0);
+       if (frontal && uint32_t(x0) < destino_render->ancho && ancho && alto) {
+@@ -993,15 +1097,25 @@ bool RenderDk::Copiar(const RegistrosCopia& reg) {
+         const DkImageView destino_vista = VistaCompleta(resuelta->imagen.imagen);
+         // On the 3D engine, except the shrink (a linear blit) and the small resolves the game reads back (their
+         // read-back is a copy engine transfer: both go there, one after the other, with no barrier between).
+-        if (encoger || se_lee ||
+-            !Copiar3D(*destino_render, uint32_t(x0), uint32_t(y0), ancho, alto, resuelta->imagen, dx, dy)) {
++        // A biased resolve needs the 3D-engine shader (the copy engine and the linear blit cannot scale); the small
++        // resolves the game reads back otherwise go straight to the copy engine (their read-back follows it).
++        const bool copia3d =
++            !encoger && !(se_lee && !sesgado) &&
++            Copiar3D(*destino_render, uint32_t(x0), uint32_t(y0), ancho, alto, resuelta->imagen, dx, dy, escala);
++        if (!copia3d) {
+           MarcarGpu(kGpuCopias);
+           AntesDeTransferir();
+           if (encoger) {
++            if (sesgado) {
++              Avisar(600, "resolve con exp_bias durante el encogido lineal: no se aplica el sesgo");
++            }
+             const DkImageRect a = {uint32_t(x0), uint32_t(y0), 0, pedido_ancho, pedido_alto, 1};
+             const DkImageRect b = {dx, dy, 0, cabe_ancho, cabe_alto, 1};
+             dkCmdBufBlitImage(cmd, &origen_vista, &a, &destino_vista, &b, DkBlitFlag_FilterLinear, 0);
+           } else {
++            if (sesgado) {
++              Avisar(601, "resolve con exp_bias por el motor de copias: no se aplica el sesgo");
++            }
+             const DkImageRect a = {uint32_t(x0), uint32_t(y0), 0, ancho, alto, 1};
+             const DkImageRect b = {dx, dy, 0, ancho, alto, 1};
+             dkCmdBufCopyImage(cmd, &origen_vista, &a, &destino_vista, &b, 0);
+@@ -1018,6 +1132,40 @@ bool RenderDk::Copiar(const RegistrosCopia& reg) {
+         }
+         OlvidarEstado();
+       }
++      // v95: record the 1E1g12 resolve destination and whether the normal next step (resolving 1E1g3, the scene copy,
++      // into the same temp) happened before 3D5f2.
++      if ((info_color & 0xFFF) == 0x1E1 && formato_color == 12) {
++        ultima_resuelta_1e1g12_ = base_resuelta;
++        ultima_resuelta_1e1g12_fotograma_ = fotograma_;
++        falta_resuelta_escena_ = true;
++      } else if ((info_color & 0xFFF) == 0x1E1 && formato_color == 3 && base_resuelta == ultima_resuelta_1e1g12_) {
++        falta_resuelta_escena_ = false;
++      }
++      // v61 bring-up: sample the 1040-wide source right after its resolve and the just-resolved texture before
++      // the next resolve recreates it with another format. This is the point where 190A0000 still holds the
++      // format-7 (RGB10A2) content; at Presentar it has already been recreated as format 32 (RGBA16F).
++      if (fotograma_ != 0 && (fotograma_ % 120) == 0) {
++        auto muestra_resolve = [&](const char* prefijo, const DkImage& image, DkImageFormat formato, uint32_t ancho,
++                                   uint32_t alto, uint32_t base, uint32_t fmt_guest) {
++          if (!probe_.WantsSample(fotograma_, formato, ancho, alto)) {
++            return;
++          }
++          char nombre[48];
++          std::snprintf(nombre, sizeof(nombre), "%s%08Xg%u", prefijo, base, fmt_guest);
++          auto cmd = nucleo_.comandos();
++          dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image);
++          probe_.Record(nucleo_, nombre, image, formato, 0, 0, ancho, alto);
++          dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image);
++        };
++        if (destino_render->ancho == 1040 && destino_render->alto == 1040) {
++          muestra_resolve("S", destino_render->imagen, destino_render->formato, destino_render->ancho,
++                          destino_render->alto, info_color & 0xFFF, formato_color);
++        }
++        if (resuelta->imagen.ancho == 1040 && resuelta->imagen.alto == 592) {
++          muestra_resolve("T", resuelta->imagen.imagen, resuelta->imagen.formato, resuelta->imagen.ancho,
++                          resuelta->imagen.alto, base_resuelta, formato_destino);
++        }
++      }
+     }
+   }
+   // nfsmw_nativo_saltar_borrados_repetidos: the target already holds that value and nothing has been drawn since.
+@@ -1032,10 +1180,16 @@ bool RenderDk::Copiar(const RegistrosCopia& reg) {
+   }
+   if (borrar_color) {
+     const uint64_t valor = uint64_t(reg.rb_color_clear) | (uint64_t(reg.rb_color_clear_lo) << 32);
+-    borrado_previo_[destino_render->serie] = {valor, dibujados_};
+-    for (uint32_t j = 0; j < 4; ++j) {
+-      destino_render->borrado_color[j] = float((valor >> (j * 8)) & 0xFF) * (1.0f / 255.0f);
++    if (fotograma_ != 0 && (fotograma_ % 120) == 0) {
++      static uint32_t n = 0;
++      if (n < 200) {
++        ++n;
++        REXLOG_INFO("T3DOTM frame {} color-clear: base {:03X} fmt {} pitch {} value {:08X}{:08X}", fotograma_,
++                    info_color & 0xFFF, formato_color, pitch, reg.rb_color_clear, reg.rb_color_clear_lo);
++      }
+     }
++    borrado_previo_[destino_render->serie] = {valor, dibujados_};
++    DecodificarColorBorrado(formato_color, valor, destino_render->borrado_color);
+     // Done when the target is next bound (EmpezarPase), resolved or painted, not now: the front buffer may still be
+     // painted from it, and a later clear makes this one unnecessary.
+     destino_render->borrado_pendiente = true;
+@@ -1055,6 +1209,14 @@ bool RenderDk::Copiar(const RegistrosCopia& reg) {
+ 
+ void RenderDk::BorrarProfundidad(const RegistrosCopia& reg, uint32_t pitch) {
+   const uint32_t info = reg.rb_depth_info;
++  {
++    static uint32_t n = 0;
++    if (n < 40) {
++      ++n;
++      REXLOG_INFO("T3DOTM frame {} depth-clear call: depth_info {:08X} pitch {} clear {:08X}", fotograma_, info,
++                  pitch, reg.rb_depth_clear);
++    }
++  }
+   ImagenDk* profundidad = DestinoProfundidad(info & 0xFFF, (info >> 16) & 0x1, pitch);
+   if (!profundidad) {
+     return;
+@@ -1072,6 +1234,15 @@ void RenderDk::BorrarProfundidad(const RegistrosCopia& reg, uint32_t pitch) {
+   profundidad->borrado_z = float(reg.rb_depth_clear >> 8) / 16777215.0f;
+   profundidad->borrado_estencil = uint8_t(reg.rb_depth_clear & 0xFF);
+   profundidad->borrado_pendiente = true;
++  {
++    static uint32_t n = 0;
++    if (n < 40) {
++      ++n;
++      REXLOG_INFO("T3DOTM frame {} depth-clear request: base {:03X} fmt {} pitch {} raw {:08X} z {:.6f} stencil {:02X}",
++                  fotograma_, info & 0xFFF, (info >> 16) & 0x1, pitch, reg.rb_depth_clear,
++                  profundidad->borrado_z, profundidad->borrado_estencil);
++    }
++  }
+   static const bool aplazar = REXCVAR_GET(nfsmw_dk_borrado_z_aplazado);
+   if (aplazar) {
+     ++borrados_aplazados_;  // done when the target is next bound (EmpezarPase), copied or swapped
+@@ -1084,6 +1255,14 @@ void RenderDk::HacerBorradoPendiente(ImagenDk& destino) {
+   if (!destino.borrado_pendiente) {
+     return;
+   }
++  if (fotograma_ != 0 && (fotograma_ % 120) == 0 && !destino.profundidad) {
++    static uint32_t n = 0;
++    if (n < 100) {
++      ++n;
++      REXLOG_INFO("T3DOTM frame {} apply-pending-color: serie {} {}x{}", fotograma_, destino.serie, destino.ancho,
++                  destino.alto);
++    }
++  }
+   AntesDeCambiarDestino(&destino);
+   destino.borrado_pendiente = false;
+   AsegurarTrabajo();
+@@ -1832,6 +2011,7 @@ bool RenderDk::Presentar(rex::ui::Presenter* presentador, const TexturaSwap& swa
+   // The front buffer is still in its render target (and the texture was not written): painted from there.
+   const bool desde_destino = frontal_.pendiente && frontal_.base == base;
+   const ImagenDk* origen = desde_destino ? frontal_.destino : TexturaResuelta(base);
++  const ImagenDk* origen_exacto = origen;
+   if (!origen && !desde_destino) {
+     // Fallback: the Swap's frontbuffer address matched no resolved texture. Some titles (e.g. Halo 3) present
+     // from an address the Swap's fetch constant does not point at, so the exact lookup finds nothing and the
+@@ -1847,6 +2027,246 @@ bool RenderDk::Presentar(rex::ui::Presenter* presentador, const TexturaSwap& swa
+   }
+   const uint32_t ancho_origen = desde_destino ? frontal_.ancho : (origen ? origen->ancho : 0);
+   const uint32_t alto_origen = desde_destino ? frontal_.alto : (origen ? origen->alto : 0);
++  struct PpmCandidato {
++    const char* etiqueta;
++    uint32_t offset, ancho, alto;
++    DkImageFormat formato;
++  };
++  PpmCandidato ppm_candidatos[8]{};
++  uint32_t ppm_candidatos_n = 0, ppm_candidatos_bytes = 0;
++  bool depth_pendiente = false;
++  // v83: the 96x54 centre crop cannot see the car tail lights (lower-left of the screen). v85: also capture the first
++  // post targets so the white wedge can be localized to a stage. v86: the wedge of the 13:41 run is already in 3D5g2
++  // at frame 5520 and everything at/after 3D5 stays byte-identical while 3C2 and 1E1g3 keep changing; capture the
++  // bright-pass and bloom targets too to see where the chain stops updating.
++  // 0 = 3C2 scene, 1 = final, 2 = 1E1 format 3, 3 = 3D5 format 2, 4 = 2D0 format 0, 5 = 1E1 format 12.
++  // v92: 6 = resolved 190A0000 (1040x592 HDR scene, what 3D5f2's tex0 is), 7 = resolved 18CC0000 (1040x592
++  // RGB10A2). In v91 the raw 3C2 top viewport is normal at the wedge (1920) but the resolved-target centre crops are
++  // wedge-bright (R190A 219 vs 3C2 centre 11); capture both resolved images in full to see if the resolve is wrong.
++  struct ProbeFull {
++    DkMemBlock bloque = nullptr;
++    uint32_t w = 0, h = 0, capacidad = 0;
++    DkImageFormat fmt = DkImageFormat_RGBA8_Unorm;
++  };
++  static ProbeFull probe_full[8];
++  static const char* const probe_full_nombres[8] = {"3C2full",    "FINALfull",  "D1E1g3full",   "D3D5g2full",
++                                                    "D2D0g0full", "D1E1g12full", "R190Afull", "R18CCfull"};
++  bool probe_full_pendiente[8] = {};
++  // v61 bring-up: every 120th frame sample the final source and every color render target whose host format
++  // FrameProbe can read (RGBA8, RGBA16F, RGB10A2). The old 0x3C2/190A0000-only probes missed the gameplay
++  // targets: a new 1E1 formato 2 (RGB10A2) target appears when gameplay starts, and 190A0000 alternates
++  // between format 7 (RGB10A2) and 32 (RGBA16F) twice per frame, so the end-of-frame sample only saw 32.
++  if (fotograma_ != 0 && (fotograma_ % 120) == 0) {
++    auto sample = [&](const char* stage, const ImagenDk& img) {
++      if (!probe_.WantsSample(fotograma_, img.formato, img.ancho, img.alto)) {
++        return;
++      }
++      auto cmd = nucleo_.comandos();
++      dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image);
++      probe_.Record(nucleo_, stage, img.imagen, img.formato, 0, 0, img.ancho, img.alto);
++      dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image);
++    };
++    if (origen) sample("final", *origen);
++    REXLOG_INFO("T3DOTM probe final-source: swapbase {:08X} exact={} desde_destino={} origen={}x{} fmt={}",
++                base, origen_exacto != nullptr, desde_destino, origen ? origen->ancho : 0,
++                origen ? origen->alto : 0, origen ? uint32_t(origen->formato) : 0u);
++    for (const auto& par : probe_dibujos_por_pase_) {
++      const uint64_t k = par.first;
++      REXLOG_INFO("T3DOTM frame {} pass C0={:03X}f{} D={:03X}f{} pitch={} mask={:04X} draws={}", fotograma_,
++                  uint32_t(k & 0xFFF), uint32_t((k >> 12) & 0xF), uint32_t((k >> 16) & 0xFFF),
++                  uint32_t((k >> 28) & 0x1), uint32_t((k >> 32) & 0x3FFF), uint32_t((k >> 46) & 0xFFFF),
++                  par.second);
++    }
++    probe_dibujos_por_pase_.clear();
++    if (auto it = destinos_.find((uint64_t(0x3C2) << 20) | (uint64_t(3) << 16) | 1040u); it != destinos_.end()) {
++      REXLOG_INFO("T3DOTM frame {} 3C2-serie: {}", fotograma_, it->second.serie);
++    }
++    char nombre[48];
++    for (const auto& par : destinos_) {
++      const ImagenDk& img = par.second;
++      if (img.ancho < 8 || img.alto < 8) {
++        continue;
++      }
++      if (img.formato != DkImageFormat_RGBA8_Unorm && img.formato != DkImageFormat_RGBA16_Float &&
++          img.formato != DkImageFormat_RGB10A2_Unorm && img.formato != DkImageFormat_RGBA16_Snorm &&
++          img.formato != DkImageFormat_RGBA16_Unorm) {
++        continue;
++      }
++      const uint32_t base = uint32_t(par.first >> 20) & 0xFFF;
++      const uint32_t formato = uint32_t(par.first >> 16) & 0xF;
++      std::snprintf(nombre, sizeof(nombre), "D%03Xg%u_%u", base, formato, img.ancho);
++      sample(nombre, img);
++    }
++    for (const auto& par : resueltas_) {
++      const Resuelta& r = par.second;
++      if (!r.escrita ||
++          !((r.imagen.ancho == 1040 && r.imagen.alto == 592) ||
++            (r.imagen.ancho == 1280 && r.imagen.alto == 720))) {
++        continue;
++      }
++      std::snprintf(nombre, sizeof(nombre), "R%08Xg%u", par.first, r.formato_guest);
++      sample(nombre, r.imagen);
++    }
++    if (probe_ppm_capturas_ < 100) {
++      constexpr uint32_t kCandW = 96, kCandH = 54, kCandSlot = kCandW * kCandH * 8;
++      if (!probe_ppm_) {
++        probe_ppm_ = nucleo_.CrearBloqueLectura(8 * kCandSlot, "T3DOTM probe ppm candidates");
++      }
++      if (probe_ppm_) {
++        auto programar = [&](const char* etiqueta, const ImagenDk& img) {
++          if (ppm_candidatos_n >= 8 || img.ancho < kCandW || img.alto < kCandH) {
++            return;
++          }
++          const uint32_t bpp = img.formato == DkImageFormat_RGBA16_Float ? 8u : 4u;
++          const uint32_t offset = ppm_candidatos_n * kCandSlot;
++          const uint32_t bytes = kCandW * kCandH * bpp;
++          DkImageView view;
++          dkImageViewDefaults(&view, &img.imagen);
++          const DkImageRect rect{(img.ancho - kCandW) / 2, (img.alto - kCandH) / 2, 0, kCandW, kCandH, 1};
++          const DkCopyBuf output{dkMemBlockGetGpuAddr(probe_ppm_) + offset, kCandW * bpp, bytes};
++          auto cmd = nucleo_.comandos();
++          dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image);
++          dkCmdBufCopyImageToBuffer(cmd, &view, &rect, &output, 0);
++          dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image);
++          ppm_candidatos[ppm_candidatos_n++] = {etiqueta, offset, kCandW, kCandH, img.formato};
++          ppm_candidatos_bytes = std::max(ppm_candidatos_bytes, offset + bytes);
++        };
++        if (auto it = destinos_.find((uint64_t(0x3C2) << 20) | (uint64_t(3) << 16) | 1040u);
++            it != destinos_.end()) {
++          programar("D3C2g3", it->second);
++        }
++        if (origen) {
++          programar("FINAL", *origen);
++        }
++        if (auto it = destinos_.find((uint64_t(0x3D5) << 20) | (uint64_t(2) << 16) | 1040u);
++            it != destinos_.end()) {
++          programar("D3D5g2", it->second);
++        }
++        if (auto it = destinos_.find((uint64_t(0x1E1) << 20) | (uint64_t(12) << 16) | 1040u);
++            it != destinos_.end()) {
++          programar("D1E1g12", it->second);
++        }
++        if (auto it = destinos_.find((uint64_t(0x2D0) << 20) | 1280u); it != destinos_.end()) {
++          programar("D2D0g0", it->second);
++        }
++        // v93: resolved target addresses change between runs (v91: 190A/18CC, v92: 190B/18CD), so find the
++        // 1040x592 HDR (guest 32) and its separate RGB10A2 (guest 7) companion by dimension and guest format.
++        const Resuelta* probe_res_hdr = nullptr;
++        const Resuelta* probe_res_r10 = nullptr;
++        for (const auto& kv : resueltas_) {
++          const Resuelta& r = kv.second;
++          if (!r.escrita || r.imagen.ancho != 1040 || r.imagen.alto != 592) {
++            continue;
++          }
++          if (r.formato_guest == 32 && !probe_res_hdr) {
++            probe_res_hdr = &r;
++          } else if (r.formato_guest == 7 && !probe_res_r10) {
++            probe_res_r10 = &r;
++          }
++        }
++        if (probe_res_r10) {
++          programar("R18CC0000", probe_res_r10->imagen);
++        }
++        if (probe_res_hdr) {
++          programar("R190A0000", probe_res_hdr->imagen);
++        }
++        if (auto it = resueltas_.find(0x10882000u); it != resueltas_.end() && it->second.escrita) {
++          programar("R10882000", it->second.imagen);
++        }
++        auto programar_ancho = [&](uint32_t indice, const ImagenDk& img) {
++          if (!img.ancho || !img.alto) {
++            return;
++          }
++          const uint32_t bpp = img.formato == DkImageFormat_RGBA16_Float ? 8u : 4u;
++          const uint32_t bytes = img.ancho * img.alto * bpp;
++          ProbeFull& t = probe_full[indice];
++          if (t.capacidad < bytes) {
++            t.bloque = nucleo_.CrearBloqueLectura(bytes, "T3DOTM full frame probe");
++            t.capacidad = t.bloque ? bytes : 0;
++            REXLOG_INFO("T3DOTM full probe block {}: {}x{} fmt {} bpp {} bytes {} ok {}", probe_full_nombres[indice],
++                        img.ancho, img.alto, uint32_t(img.formato), bpp, bytes, t.bloque != nullptr);
++          }
++          if (!t.bloque) {
++            return;
++          }
++          DkImageView view;
++          dkImageViewDefaults(&view, &img.imagen);
++          const DkImageRect rect{0, 0, 0, img.ancho, img.alto, 1};
++          const DkCopyBuf output{dkMemBlockGetGpuAddr(t.bloque), img.ancho * bpp, bytes};
++          auto cmd = nucleo_.comandos();
++          dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image);
++          dkCmdBufCopyImageToBuffer(cmd, &view, &rect, &output, 0);
++          dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image);
++          t.w = img.ancho;
++          t.h = img.alto;
++          t.fmt = img.formato;
++          probe_full_pendiente[indice] = true;
++        };
++        if (auto it = destinos_.find((uint64_t(0x3C2) << 20) | (uint64_t(3) << 16) | 1040u);
++            it != destinos_.end()) {
++          programar_ancho(0, it->second);
++        }
++        if (origen) {
++          programar_ancho(1, *origen);
++        }
++        if (auto it = destinos_.find((uint64_t(0x1E1) << 20) | (uint64_t(3) << 16) | 1040u);
++            it != destinos_.end()) {
++          programar_ancho(2, it->second);
++        }
++        if (auto it = destinos_.find((uint64_t(0x3D5) << 20) | (uint64_t(2) << 16) | 1040u);
++            it != destinos_.end()) {
++          programar_ancho(3, it->second);
++        }
++        if (auto it = destinos_.find((uint64_t(0x2D0) << 20) | 1280u); it != destinos_.end()) {
++          programar_ancho(4, it->second);
++        }
++        if (auto it = destinos_.find((uint64_t(0x1E1) << 20) | (uint64_t(12) << 16) | 1040u);
++            it != destinos_.end()) {
++          programar_ancho(5, it->second);
++        }
++        const Resuelta* probe_res_hdr_full = nullptr;
++        const Resuelta* probe_res_r10_full = nullptr;
++        for (const auto& kv : resueltas_) {
++          const Resuelta& r = kv.second;
++          if (!r.escrita || r.imagen.ancho != 1040 || r.imagen.alto != 592) {
++            continue;
++          }
++          if (r.formato_guest == 32 && !probe_res_hdr_full) {
++            probe_res_hdr_full = &r;
++          } else if (r.formato_guest == 7 && !probe_res_r10_full) {
++            probe_res_r10_full = &r;
++          }
++        }
++        if (probe_res_hdr_full) {
++          programar_ancho(6, probe_res_hdr_full->imagen);
++        }
++        if (probe_res_r10_full) {
++          programar_ancho(7, probe_res_r10_full->imagen);
++        }
++      }
++    }
++    if (auto it = profundidades_.find((uint64_t(1) << 16) | 1040u); it != profundidades_.end()) {
++      const ImagenDk& depth = it->second;
++      if (!probe_depth_) {
++        probe_depth_ = nucleo_.CrearBloqueLectura(3 * 8 * 8 * 4, "T3DOTM probe depth");
++      }
++      if (probe_depth_) {
++        DkImageView view;
++        dkImageViewDefaults(&view, &depth.imagen);
++        for (uint32_t p = 0; p < 3; ++p) {
++          const uint32_t x = (1040 - 8) * (p + 1) / 4;
++          const uint32_t y = (592 - 8) * (p + 1) / 4;
++          const DkImageRect rect{x, y, 0, 8, 8, 1};
++          const DkCopyBuf output{dkMemBlockGetGpuAddr(probe_depth_) + p * 256, 8 * 4, 8 * 8 * 4};
++          auto cmd = nucleo_.comandos();
++          dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image);
++          dkCmdBufCopyImageToBuffer(cmd, &view, &rect, &output, 0);
++          dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image);
++        }
++        depth_pendiente = true;
++      }
++    }
++  }
+   if (!origen) {
+     Rechazar(4, "Swap sin textura resuelta");
+   } else if (presentador) {
+@@ -1876,6 +2296,153 @@ bool RenderDk::Presentar(rex::ui::Presenter* presentador, const TexturaSwap& swa
+   if (!llamada) {
+     CerrarTrabajo();
+   }
++  if (probe_pase_activo_) {
++    probe_.EndDraw(nucleo_);
++    probe_pase_activo_ = 0;
++  }
++  probe_.Report(nucleo_, fotograma_);
++  if (ppm_candidatos_n) {
++    dkMemBlockFlushCpuCache(probe_ppm_, 0, ppm_candidatos_bytes);
++    const auto* data = static_cast<const uint8_t*>(dkMemBlockGetCpuAddr(probe_ppm_));
++    for (uint32_t i = 0; i < ppm_candidatos_n; ++i) {
++      const PpmCandidato& p = ppm_candidatos[i];
++      const uint32_t bpp = p.formato == DkImageFormat_RGBA16_Float ? 8u : 4u;
++      std::vector<uint8_t> rgb(size_t(p.ancho) * p.alto * 3);
++      for (uint32_t y = 0; y < p.alto; ++y) {
++        for (uint32_t x = 0; x < p.ancho; ++x) {
++          const uint8_t* pixel = data + p.offset + (size_t(y) * p.ancho + x) * bpp;
++          for (uint32_t c = 0; c < 3; ++c) {
++            uint8_t v = 0;
++            if (p.formato == DkImageFormat_RGBA16_Float) {
++              uint16_t h;
++              std::memcpy(&h, pixel + c * 2, 2);
++              const float f = rex::xenos_half_to_float(h);
++              v = f > 0.0f ? uint8_t(std::sqrt(std::min(f, 1.0f)) * 255.0f) : 0;
++            } else if (p.formato == DkImageFormat_RGB10A2_Unorm) {
++              uint32_t packed;
++              std::memcpy(&packed, pixel, 4);
++              v = uint8_t(packed >> (c * 10 + 2));
++            } else {
++              v = pixel[c];
++            }
++            rgb[(size_t(y) * p.ancho + x) * 3 + c] = v;
++          }
++        }
++      }
++      const auto path = rex::filesystem::GetExecutableFolder() / "logs" /
++                        fmt::format("t3dotm-v71-{}-f{}.ppm", p.etiqueta, fotograma_);
++      std::ofstream out(path, std::ios::binary);
++      out << "P6\n" << p.ancho << ' ' << p.alto << "\n255\n";
++      out.write(reinterpret_cast<const char*>(rgb.data()), std::streamsize(rgb.size()));
++      out.close();
++      if (out) {
++        REXLOG_INFO("T3DOTM probe saved {} ({}x{} center crop)", path.filename().string(), p.ancho, p.alto);
++      } else {
++        REXLOG_WARN("T3DOTM probe could not save {}", path.string());
++      }
++    }
++    ++probe_ppm_capturas_;
++  }
++  bool probe_full_alguna = false;
++  for (const bool p : probe_full_pendiente) {
++    probe_full_alguna |= p;
++  }
++  if (probe_full_alguna) {
++    nucleo_.EsperarGpu();
++    auto escribir_ancho = [&](uint32_t indice) {
++      const ProbeFull& t = probe_full[indice];
++      DkMemBlock bloque = t.bloque;
++      uint32_t w = t.w, h = t.h;
++      DkImageFormat fmt = t.fmt;
++      const uint32_t bpp = fmt == DkImageFormat_RGBA16_Float ? 8u : 4u;
++      dkMemBlockFlushCpuCache(bloque, 0, w * h * bpp);
++      const auto* data = static_cast<const uint8_t*>(dkMemBlockGetCpuAddr(bloque));
++      const uint32_t dw = w / 4, dh = h / 4;
++      std::vector<uint8_t> rgb(size_t(dw) * dh * 3);
++      for (uint32_t y = 0; y < dh; ++y) {
++        for (uint32_t x = 0; x < dw; ++x) {
++          for (uint32_t c = 0; c < 3; ++c) {
++            uint32_t sum = 0;
++            for (uint32_t sy = 0; sy < 4; ++sy) {
++              for (uint32_t sx = 0; sx < 4; ++sx) {
++                const uint8_t* pixel = data + ((size_t(y * 4 + sy) * w) + x * 4 + sx) * bpp;
++                uint8_t v = 0;
++                if (fmt == DkImageFormat_RGBA16_Float) {
++                  uint16_t half;
++                  std::memcpy(&half, pixel + c * 2, 2);
++                  const float f = rex::xenos_half_to_float(half);
++                  v = f > 0.0f ? uint8_t(std::sqrt(std::min(f, 1.0f)) * 255.0f) : 0;
++                } else if (fmt == DkImageFormat_RGB10A2_Unorm) {
++                  uint32_t packed;
++                  std::memcpy(&packed, pixel, 4);
++                  v = uint8_t(packed >> (c * 10 + 2));
++                } else {
++                  v = pixel[c];
++                }
++                sum += v;
++              }
++            }
++            rgb[(size_t(y) * dw + x) * 3 + c] = uint8_t(sum / 16);
++          }
++        }
++      }
++      const auto path = rex::filesystem::GetExecutableFolder() / "logs" /
++                        fmt::format("t3dotm-v85-{}-f{}.ppm", probe_full_nombres[indice], fotograma_);
++      std::ofstream out(path, std::ios::binary);
++      out << "P6\n" << dw << ' ' << dh << "\n255\n";
++      out.write(reinterpret_cast<const char*>(rgb.data()), std::streamsize(rgb.size()));
++      out.close();
++      if (out) {
++        REXLOG_INFO("T3DOTM probe saved {} ({}x{} downscale of {}x{})", path.filename().string(), dw, dh, w, h);
++      } else {
++        REXLOG_WARN("T3DOTM probe could not save {}", path.string());
++      }
++    };
++    for (uint32_t i = 0; i < 8; ++i) {
++      if (probe_full_pendiente[i]) {
++        escribir_ancho(i);
++      }
++    }
++  }
++  if (depth_pendiente) {
++    dkMemBlockFlushCpuCache(probe_depth_, 0, 3 * 8 * 8 * 4);
++    const auto* d = static_cast<const uint32_t*>(dkMemBlockGetCpuAddr(probe_depth_));
++    for (uint32_t p = 0; p < 3; ++p) {
++      uint32_t mn = 0xFFFFFFFFu, mx = 0, nz = 0;
++      for (uint32_t i = 0; i < 64; ++i) {
++        const uint32_t v = d[p * 64 + i];
++        mn = std::min(mn, v);
++        mx = std::max(mx, v);
++        nz += v != 0;
++      }
++      REXLOG_INFO("T3DOTM frame {} depth-readback p{}: min {:08X} max {:08X} nonzero {}/64 sample0 {:08X} sample1 {:08X}",
++                  fotograma_, p, mn, mx, nz, d[p * 64], d[p * 64 + 1]);
++    }
++  }
++  // v75: the game never issues a depth clear through RB_COPY_CONTROL. v210: Transformers reuses several
++  // scene depth targets with different pitches/formats, not only the NFSMW 1040 target. Clearing only
++  // (fmt 1, pitch 1040) leaves the others with the nearest depth of previous cameras/frames; the next
++  // frame then rejects background geometry and models (the "black layer"). Clear every base-000 scene
++  // depth target. Shadow/effect depth maps use other bases and keep their existing lifetime.
++  for (auto& [clave, z] : profundidades_) {
++    if ((clave >> 20) != 0 || !z.viva) {
++      continue;
++    }
++    z.borrado_z = 0.0f;
++    z.borrado_estencil = 0;
++    z.borrado_pendiente = true;
++    HacerBorradoPendiente(z);
++  }
++  if (fotograma_ != 0 && (fotograma_ % 120) == 0) {
++    uint32_t base_zero = 0;
++    for (const auto& [clave, z] : profundidades_) {
++      if ((clave >> 20) == 0 && z.viva) {
++        ++base_zero;
++      }
++    }
++    REXLOG_INFO("T3DOTM frame {} end-frame depth-clear: {} base-000 scene depth targets, z 0.0",
++                fotograma_, base_zero);
++  }
+   ++fotograma_;
+   geometria_.NuevoFotograma(fotograma_);
+   PerfilAlCambiarDeFotograma();
+@@ -2066,6 +2633,28 @@ void RenderDk::InformePeriodico() {
+         geometria_.muestreo() ? (g.muestreos > 20000 ? "activo" : "con la guardia") : "APAGADO",
+         double(g.muestreos - a.muestreos) / fotogramas, g.desacuerdos);
+   }
++  {
++    // Rejections by cause (whole session): the five biggest, to see what is holding draws back.
++    std::vector<std::pair<uint64_t, uint32_t>> causas;
++    causas.reserve(causas_.size());
++    for (const auto& [causa, veces] : causas_) {
++      if (veces) {
++        causas.emplace_back(veces, causa);
++      }
++    }
++    std::sort(causas.begin(), causas.end(), [](const auto& a, const auto& b) {
++      return a.first != b.first ? a.first > b.first : a.second < b.second;
++    });
++    std::string texto;
++    for (size_t i = 0; i < causas.size() && i < 5; ++i) {
++      if (i) {
++        texto += ", ";
++      }
++      texto += fmt::format("causa {} x {}", causas[i].second, causas[i].first);
++    }
++    X360_INFORME("[deko3d] rechazos por causa (top 5 de {} causas, {} rechazos): {}", causas.size(), rechazados_,
++                 texto.empty() ? "ninguno" : texto);
++  }
+   tomar();
+ }
+ 
+diff --git a/src/x360/deko/dibujos.cpp b/src/x360/deko/dibujos.cpp
+index e3fb6f1..fb65155 100644
+--- a/src/x360/deko/dibujos.cpp
++++ b/src/x360/deko/dibujos.cpp
+@@ -89,6 +89,11 @@ namespace gr = rex::graphics;
+ namespace xenos = rex::graphics::xenos;
+ 
+ constexpr uint32_t kSpecInvTamanoTex = uint32_t(1) << 9;
++// WFC shaders guard wfcDecodeTextureGamma with `g_SpecConstants() & 0x400u`; the per-sampler 4-bit gamma masks
++// live in shared words 124/125 (bytes 496..503). v84 fills them from the fetch constants' TextureSign fields
++// (sign_x/y/z/w = kGamma -> bit 0/1/2/3 of the sampler's nibble) and sets the guard bit when any sampler is gamma.
++constexpr uint32_t kSpecGammaTex = uint32_t(1) << 10;
++constexpr uint32_t kSpecSignedFetch = uint32_t(1) << 11;
+ constexpr uint32_t kSpecPcfBarato = uint32_t(1) << 15;
+ constexpr uint32_t kSpecFuncionAlfaDesplazamiento = 16;
+ // SPEC_CONSTANT_SIN_DESENFOQUE (shader_common.h): the final composite without its radial blur.
+@@ -115,8 +120,10 @@ constexpr uint32_t kVarianteResplandorSuave = 4;
+ constexpr uint32_t kPalabraInvTamano = 90;
+ constexpr uint32_t kMaxVerticesPorDibujo = uint32_t(1) << 20;
+ constexpr uint32_t kUboBytesVs = 256 * 16;
+-constexpr uint32_t kUboBytesPs = 224 * 16;
+-constexpr uint32_t kUboBytesCompartidas = 31 * 16;
++// The game uses all 256 Xenos pixel constants (t3dotm-wfc: same size the WFC build expands the SDK to).
++constexpr uint32_t kUboBytesPs = 256 * 16;
++// WFC's translated shaders append per-sampler gamma masks after the 31 original float4s.
++constexpr uint32_t kUboBytesCompartidas = 32 * 16;
+ constexpr uint32_t kTodasLasSalidas = ~0u;
+ 
+ // The 16-byte registers of [desde, hasta) (bytes) that differ from `sombra` are pushed into the block at `bloque` and
+@@ -542,14 +549,114 @@ bool RenderDk::CalcularEntrada(const PeticionDibujo& p, EntradaVerticesDk& entra
+     ubicaciones_usadas |= uint32_t(1) << ubicacion;
+   }
+   for (size_t b = 0; b < entrada.enlaces.size(); ++b) {
+-    if (!entrada.enlaces[b].zancada) {
+-      return Rechazar(25, "stream de vertices sin zancada");
+-    }
++    // A zero stride is legal: every vertex of the stream fetches the same address (Dibujar uploads the span its
++    // attributes read instead of vertices * stride).
+     entrada.estado_bufers[b] = {entrada.enlaces[b].zancada, 0};
+   }
+   return true;
+ }
+ 
++// ---- RectangleList (type 8): post-VS expansion (see rectangle_spirv.h)
++
++RenderDk::VsRectangulo* RenderDk::RectanguloDe(const EntradaShader& original) {
++  auto& puntero = rectangulos_[&original];
++  if (puntero) {
++    return puntero.get();
++  }
++  auto nuevo = std::make_unique<VsRectangulo>();
++  const std::vector<uint32_t> espirv(original.spirv.begin(), original.spirv.end());
++  nuevo->expansion = ExpandRectangleShader(espirv);
++  if (nuevo->expansion.words.empty()) {
++    nuevo->fallo = true;
++    REXLOG_WARN("[deko3d] RectangleList: VS n{} huella {:016X} con interfaz no soportada ({} palabras SPIR-V)",
++                original.numero, original.huella, espirv.size());
++    Avisar(108, "VS de RectangleList con interfaz no soportada");
++    puntero = std::move(nuevo);
++    return puntero.get();
++  }
++  nuevo->entrada = original;
++  nuevo->entrada.spirv = nuevo->expansion.words;  // persistent: the vector lives in this cached object
++  REXLOG_INFO("[deko3d] RectangleList: VS n{} envuelto ({} -> {} palabras SPIR-V, {} entradas)", original.numero,
++              espirv.size(), nuevo->expansion.words.size(), nuevo->expansion.inputs.size());
++  puntero = std::move(nuevo);
++  return puntero.get();
++}
++
++const EntradaVerticesDk* RenderDk::EntradaRectangulo(const EntradaVerticesDk& original,
++                                                     const RectangleShader& expansion) {
++  if (entradas_rectangulo_fallidas_.count(&original)) {
++    return nullptr;
++  }
++  if (const auto it = entradas_rectangulo_.find(&original); it != entradas_rectangulo_.end()) {
++    return it->second.get();
++  }
++  auto nueva = std::make_unique<EntradaVerticesDk>();
++  nueva->remapeos = original.remapeos;
++  nueva->especializacion = original.especializacion;
++  for (DkVtxAttribState& a : nueva->atributos) {
++    a = Ceros<DkVtxAttribState>();
++    a.isFixed = 1;
++    a.size = DkVtxAttribSize_4x32;
++    a.type = DkVtxAttribType_Float;
++  }
++  nueva->enlaces = original.enlaces;
++  for (EntradaVerticesDk::Enlace& enlace : nueva->enlaces) {
++    enlace.zancada *= 3;
++  }
++  for (size_t b = 0; b < nueva->enlaces.size(); ++b) {
++    nueva->estado_bufers[b] = {nueva->enlaces[b].zancada, 0};
++  }
++  bool ok = true;
++  for (const auto& mapeo : expansion.inputs) {
++    const uint32_t origen = mapeo[0];
++    const EntradaVerticesDk::Atributo* atributo = nullptr;
++    for (const EntradaVerticesDk::Atributo& a : original.lista) {
++      if (a.ubicacion == origen) {
++        atributo = &a;
++        break;
++      }
++    }
++    if (!atributo || origen >= 16 || original.atributos[origen].isFixed) {
++      ok = false;
++      break;
++    }
++    const DkVtxAttribState& base = original.atributos[origen];
++    const uint32_t zancada = original.enlaces[atributo->enlace].zancada;
++    for (uint32_t c = 0; c < 3; ++c) {
++      const uint32_t ubicacion = mapeo[c + 1];
++      if (ubicacion >= 16) {
++        ok = false;
++        break;
++      }
++      if (base.offset + c * zancada >= (1u << 14)) {  // DkVtxAttribState::offset is a 14-bit field
++        ok = false;
++        break;
++      }
++      DkVtxAttribState estado = base;
++      estado.bufferId = atributo->enlace;
++      estado.offset = base.offset + c * zancada;
++      nueva->atributos[ubicacion] = estado;
++      // remapecos stays the guest VS's (the wrapped body reads g_InputRemap at its original Locations; new
++      // Locations may coincide with other guest Locations, so they must not overwrite them).
++      nueva->lista.push_back({ubicacion, atributo->enlace, estado.offset});
++      nueva->n_atributos = std::max(nueva->n_atributos, ubicacion + 1);
++    }
++    if (!ok) {
++      break;
++    }
++  }
++  if (!ok) {
++    REXLOG_WARN("[deko3d] RectangleList: la entrada de vertices no encaja con la expansion del VS ({} entradas, {} "
++                "atributos)",
++                expansion.inputs.size(), original.lista.size());
++    entradas_rectangulo_fallidas_.insert(&original);
++    return nullptr;
++  }
++  EntradaVerticesDk* resultado = nueva.get();
++  entradas_rectangulo_.emplace(&original, std::move(nueva));
++  return resultado;
++}
++
+ // ---- Framing (the Vulkan backend's CalcularEncuadre; deko3d receives the same numbers: its clip-space y points
+ // up like Direct3D's, and the library is compiled without -fvk-invert-y). viewport = {x, y, width, height, near,
+ // far}; the height may come out negative (a flipped target): the recording turns that into a viewport swizzle.
+@@ -693,6 +800,10 @@ bool RenderDk::EmpezarPase(const uint64_t claves[5], uint32_t pitch) {
+   for (uint32_t i = 0, indice = 0; i < 4; ++i) {
+     if (imagenes[i]) {
+       if (imagenes[i]->borrado_pendiente) {
++        if (fotograma_ != 0 && (fotograma_ % 120) == 0) {
++          REXLOG_INFO("T3DOTM frame {} pass-begin clear-color: base {:03X} fmt {} index {}", fotograma_,
++                      uint32_t((claves[i] >> 24) & 0xFFF), uint32_t((claves[i] >> 16) & 0xF), i);
++        }
+         if (!borrado && !borrar_z) {
+           MarcarGpu(kGpuBorrados);
+         }
+@@ -705,6 +816,13 @@ bool RenderDk::EmpezarPase(const uint64_t claves[5], uint32_t pitch) {
+   }
+   if (borrar_z) {
+     ImagenDk& z = *imagenes[4];
++    static uint32_t n_avisos = 0;
++    if (n_avisos < 40) {
++      ++n_avisos;
++      REXLOG_INFO("T3DOTM frame {} depth-clear apply: base {:03X} fmt {} z {:.6f} stencil {:02X}", fotograma_,
++                  uint32_t((claves[4] >> 24) & 0xFFF), uint32_t((claves[4] >> 16) & 0x1), z.borrado_z,
++                  z.borrado_estencil);
++    }
+     z.borrado_pendiente = false;
+     BorrarFilas(z, 0, 0, AltoDeBorrado(z));
+     borrado = true;
+@@ -1031,13 +1149,16 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+   const uint32_t tipo = iniciador & 0x3F;
+   const uint32_t fuente = (iniciador >> 6) & 0x3;
+   const bool indices32 = (iniciador >> 11) & 0x1;
+-  const uint32_t cuenta = iniciador >> 16;
++  uint32_t cuenta = iniciador >> 16;
+   if (!cuenta) {
+     return true;
+   }
+   DkPrimitive primitiva;
+   bool admite_reinicio = false;
+   switch (tipo) {
++    case 1:
++      primitiva = DkPrimitive_Points;
++      break;
+     case 2:
+       primitiva = DkPrimitive_Lines;
+       break;
+@@ -1056,6 +1177,10 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+       primitiva = DkPrimitive_TriangleStrip;
+       admite_reinicio = true;
+       break;
++    case 8:
++      // RectangleList: expanded to two triangles per rectangle below (the three guest corners become six vertices).
++      primitiva = DkPrimitive_Triangles;
++      break;
+     case 13:
+       primitiva = DkPrimitive_Quads;  // native (the Vulkan backend makes triangle lists of them)
+       break;
+@@ -1093,8 +1218,7 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+     }
+     const uint32_t info = r[kInfoColor[i]];
+     const uint32_t formato = (info >> 16) & 0xF;
+-    if (formato != uint32_t(xenos::ColorRenderTargetFormat::k_8_8_8_8) &&
+-        formato != uint32_t(xenos::ColorRenderTargetFormat::k_8_8_8_8_GAMMA)) {
++    if (FormatoHostDestinoColor(formato) == DkImageFormat_None) {
+       return Rechazar(200 + formato, "formato de destino de color todavia no soportado");
+     }
+     claves[i] = (uint64_t(1) << 63) | (uint64_t(info & 0xFFF) << 24) | (uint64_t(formato) << 16) | pitch;
+@@ -1265,11 +1389,40 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+     }
+     const uint64_t direccion = uint64_t(d0 & 0x1FFFFFFC);
+     const uint64_t disponibles = uint64_t((d1 >> 2) & 0xFFFFFF) * 4;
+-    const uint64_t inicio = uint64_t(vmin) * enlace.zancada;
+-    uint64_t necesarios = uint64_t(vertices) * enlace.zancada;
+-    if (inicio + necesarios > disponibles) {
+-      Avisar(11, "vertices mas alla del final de su bufer: se recorta");
+-      necesarios = disponibles > inicio ? (disponibles - inicio) / enlace.zancada * enlace.zancada : 0;
++    uint64_t inicio = 0;
++    uint64_t necesarios = 0;
++    if (enlace.zancada) {
++      inicio = uint64_t(vmin) * enlace.zancada;
++      necesarios = uint64_t(vertices) * enlace.zancada;
++      if (inicio + necesarios > disponibles) {
++        Avisar(11, "vertices mas alla del final de su bufer: se recorta");
++        necesarios = disponibles > inicio ? (disponibles - inicio) / enlace.zancada * enlace.zancada : 0;
++      }
++    } else {
++      // Zero-stride stream: every vertex reads the same address. Upload the span its attributes can read (the
++      // largest offset plus a full 16-byte attribute), clamped to the fetch's buffer.
++      uint64_t span = 0;
++      uint32_t n_atributos = 0;
++      for (const EntradaVerticesDk::Atributo& atributo : entrada->lista) {
++        if (atributo.enlace == b) {
++          span = std::max<uint64_t>(span, uint64_t(atributo.offset) + 16);
++          ++n_atributos;
++        }
++      }
++      if (!span) {
++        span = 16;
++      }
++      if (span > disponibles) {
++        Avisar(11, "vertices mas alla del final de su bufer: se recorta");
++      }
++      necesarios = std::min(span, disponibles);
++      static bool avisado_zancada_cero = false;
++      if (!avisado_zancada_cero && necesarios) {
++        avisado_zancada_cero = true;
++        REXLOG_INFO("[deko3d] flujo de vertices con zancada 0 aceptado: VS {} huella {:016X}, flujo {}, {} "
++                    "atributos, span {} B, {} vertices",
++                    p.vs->numero, p.vs->huella, b, n_atributos, necesarios, vertices);
++      }
+     }
+     if (!necesarios || direccion + inicio + necesarios > kMemoriaFisica) {
+       return Rechazar(12, "vertices fuera de la memoria");
+@@ -1279,6 +1432,132 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+     bytes_vertices += (uint32_t(necesarios) + 15) & ~15u;
+   }
+ 
++  // --- RectangleList (type 8): three guest corners per rectangle become six host vertices (two triangles). The
++  // generated wrapper VS (rectangle_spirv.h) loads each input three times (once per guest corner) and extrapolates
++  // the fourth corner; each vertex stream is expanded to 18 records per rectangle: q * 18 + v * 3 + c.
++  const EntradaShader* vs_dibujo = p.vs;
++  const EntradaVerticesDk* entrada_dibujo = entrada;
++  std::array<std::vector<uint8_t>, 16> datos_rectangulo;
++  std::array<bool, 16> rectangulo_expandido{};
++  if (tipo == 8) {
++    VsRectangulo* rect_vs = RectanguloDe(*p.vs);
++    if (!rect_vs || rect_vs->fallo) {
++      return Rechazar(108, "VS de RectangleList con interfaz no soportada");
++    }
++    const EntradaVerticesDk* entrada_rect = EntradaRectangulo(*entrada, rect_vs->expansion);
++    if (!entrada_rect) {
++      return Rechazar(108, "RectangleList: entrada de vertices no soportada");
++    }
++    if (cuenta % 3 != 0) {
++      return Rechazar(108, "RectangleList: cuenta que no es multiplo de 3");
++    }
++    const uint32_t rectangulos = cuenta / 3;
++    if (!rectangulos) {
++      return true;
++    }
++    const uint32_t rebanada = nucleo_.config().mb_subida << 20;
++    std::array<uint32_t, 16> bytes_rectangulo{};
++    uint64_t total_rectangulo = 0;
++    for (size_t b = 0; b < entrada->enlaces.size(); ++b) {
++      const uint32_t zancada = entrada->enlaces[b].zancada;
++      if (!zancada) {
++        bytes_rectangulo[b] = origenes[b].bytes;  // zero stride: the same record feeds every vertex
++      } else {
++        if (zancada > 2048 / 3) {  // the expanded stride (3 * zancada) stays within 2048
++          return Rechazar(108, "RectangleList: zancada de vertice demasiado grande");
++        }
++        const uint64_t bytes = uint64_t(rectangulos) * 18 * zancada;
++        if (bytes > rebanada) {
++          return Rechazar(108, "RectangleList: stream expandido demasiado grande");
++        }
++        bytes_rectangulo[b] = uint32_t(bytes);
++      }
++      total_rectangulo += (uint64_t(bytes_rectangulo[b]) + 15) & ~uint64_t(15);
++    }
++    if (total_rectangulo > rebanada) {
++      return Rechazar(108, "RectangleList: streams expandidos demasiado grandes");
++    }
++    bool ok = true;
++    for (size_t b = 0; b < entrada->enlaces.size() && ok; ++b) {
++      const uint32_t zancada = entrada->enlaces[b].zancada;
++      if (!zancada) {
++        continue;  // zero stride: the same record feeds every vertex, nothing to expand
++      }
++      auto& datos = datos_rectangulo[b];
++      datos.resize(bytes_rectangulo[b]);
++      const uint8_t* const origen_datos = origenes[b].datos;
++      const uint32_t origen_bytes = origenes[b].bytes;
++      for (uint32_t q = 0; q < rectangulos && ok; ++q) {
++        for (uint32_t c = 0; c < 3; ++c) {
++          const uint32_t posicion = q * 3 + c;
++          uint32_t guest_index;
++          if (con_indices) {
++            if (indices_de_16) {
++              uint16_t crudo;
++              std::memcpy(&crudo, indices_datos + size_t(posicion) * 2, 2);
++              guest_index =
++                  indices_orden == xenos::Endian::k8in16 ? uint32_t(std::byteswap(crudo)) : uint32_t(crudo);
++            } else if (indices32) {
++              uint32_t crudo;
++              std::memcpy(&crudo, indices_datos + size_t(posicion) * 4, 4);
++              guest_index = xenos::GpuSwap(crudo, indices_orden) & 0xFFFFFF;
++            } else {
++              uint16_t crudo;
++              std::memcpy(&crudo, indices_datos + size_t(posicion) * 2, 2);
++              guest_index = xenos::GpuSwap(crudo, indices_orden);
++            }
++            if (reinicio && guest_index == indice_reinicio) {
++              ok = false;
++              break;
++            }
++            guest_index = (guest_index + desplazamiento) & 0xFFFFFF;
++          } else {
++            guest_index = desplazamiento + posicion;
++          }
++          if (guest_index < vmin) {
++            ok = false;
++            break;
++          }
++          const uint64_t offset = uint64_t(guest_index - vmin) * zancada;
++          if (offset + zancada > origen_bytes) {
++            ok = false;
++            break;
++          }
++          for (uint32_t v = 0; v < 6; ++v) {
++            std::memcpy(datos.data() + (size_t(q) * 18 + size_t(v) * 3 + c) * zancada, origen_datos + offset,
++                        zancada);
++          }
++        }
++      }
++      if (ok) {
++        origenes[b].datos = datos.data();
++        origenes[b].bytes = bytes_rectangulo[b];
++        rectangulo_expandido[b] = true;
++      }
++    }
++    if (!ok) {
++      return Rechazar(108, "RectangleList: esquina fuera de su stream");
++    }
++    bytes_vertices = 0;
++    for (size_t b = 0; b < entrada->enlaces.size(); ++b) {
++      bytes_vertices += (bytes_rectangulo[b] + 15) & ~15u;
++    }
++    static bool avisado_rectangulo = false;
++    if (!avisado_rectangulo) {
++      avisado_rectangulo = true;
++      REXLOG_INFO("[deko3d] RectangleList aceptado: VS n{} huella {:016X}, {} rectangulos ({} vertices), {} entradas, "
++                  "{} atributos, {} bytes de vertices",
++                  p.vs->numero, p.vs->huella, rectangulos, rectangulos * 6, rect_vs->expansion.inputs.size(),
++                  entrada_rect->n_atributos, bytes_vertices);
++    }
++    vs_dibujo = &rect_vs->entrada;
++    entrada_dibujo = entrada_rect;
++    cuenta = rectangulos * 6;
++    con_indices = false;
++    vmin = 0;
++    vmax = cuenta - 1;
++  }
++
+   cortar_etapa(0);
+   // --- Textures and samplers (they may move on to the next work slot: before anything this draw records)
+   AsegurarTrabajo();
+@@ -1289,11 +1568,15 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+   std::array<DkResHandle, 32> texturas{};
+   uint32_t n_texturas = 0;
+   uint32_t tex0_ancho = 0, tex0_alto = 0, tex0_formato = 0, tex0_sampler = 0;  // for the GPU profile
++  // v94: per-register sampler info for the postps diagnostic (S0..S15 dimensions and guest texture format).
++  uint32_t probe_sam_ancho[16] = {}, probe_sam_alto[16] = {}, probe_sam_formato[16] = {};
++  int32_t probe_sam_exp[16] = {};
+   // The previous draw's answer, when this one has the same pixel shader and the same fetch words for its samplers
+   // and nothing about textures changed since (same work, same texture generation, every answer still valid, no
+   // read of the cars' shadow texture, whose reads feed the shadow minimum's guard).
+   bool texturas_reusadas = false;
+-  if (ps && texturas_previas_.ps == ps && texturas_previas_.trabajo == trabajo_ &&
++  uint16_t vistas_firmadas = 0;
++  if (ps && (fotograma_ % 120) != 0 && texturas_previas_.ps == ps && texturas_previas_.trabajo == trabajo_ &&
+       texturas_previas_.generacion == generacion_texturas_ && fotograma_ <= texturas_previas_.valido_hasta &&
+       !texturas_previas_.toca_coches && texturas_previas_.dir_coches == dir_coches) {
+     bool iguales = true;
+@@ -1308,6 +1591,7 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+     if (iguales) {
+       texturas = texturas_previas_.texturas;
+       n_texturas = texturas_previas_.n_texturas;
++      vistas_firmadas = texturas_previas_.vistas_firmadas;
+       std::memcpy(compartidas + kPalabraInvTamano, texturas_previas_.inversos.data(), sizeof(texturas_previas_.inversos));
+       tex0_ancho = texturas_previas_.tex0[0];
+       tex0_alto = texturas_previas_.tex0[1];
+@@ -1331,7 +1615,8 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+         bool puntual = false;
+         uint32_t ancho = 0, alto = 0;
+         uint64_t valido_hasta = fotograma_;
+-        const uint32_t ranura = PrepararTextura(fetch, sampler.tipo, ancho, alto, puntual, valido_hasta);
++        const uint32_t ranura = PrepararTextura(fetch, sampler.tipo, ancho, alto, puntual, valido_hasta,
++                                                cache.ranura_firmada);
+         cache.valido_hasta = valido_hasta;
+         cache.sampler = SamplerDe(fetch, puntual);
+         cache.ranura = ranura;
+@@ -1349,13 +1634,28 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+         tex0_formato = fetch[1] & 0x3F;
+         tex0_sampler = cache.sampler;
+       }
++      if (sampler.registro < 16) {
++        probe_sam_ancho[sampler.registro] = cache.ancho;
++        probe_sam_alto[sampler.registro] = cache.alto;
++        probe_sam_formato[sampler.registro] = fetch[1] & 0x3F;
++        int32_t exp_adj = int32_t((fetch[3] >> 13) & 0x3F);
++        if (exp_adj & 0x20) {
++          exp_adj -= 64;
++        }
++        probe_sam_exp[sampler.registro] = exp_adj;
++      }
+       texturas[sampler.registro] = h;
+       n_texturas = std::max<uint32_t>(n_texturas, sampler.registro + 1u);
+       // tfetch2DSombraMin's pair (binding 16 + R): the world's shadow map when the texture with the cars holds the
+       // cars only, the texture itself otherwise (the minimum with itself is the same texel).
+       const bool capaz = ps->sombra_minimo && sampler.mapa_sombras &&
+                          ((fetch[5] >> 9) & 0x3) == uint32_t(xenos::DataDimension::k2DOrStacked);
+-      DkResHandle pareja_h = h;
++      // Binding 16+R is reserved for shadow-min pairs whenever this shader uses that path.
++      // Otherwise it may carry the SNORM view for kSigned sampling.
++      bool signed_pair_selected = cache.ranura_firmada != 0 && !capaz;
++      DkResHandle pareja_h = signed_pair_selected
++                                 ? dkMakeTextureHandle(cache.ranura_firmada, cache.sampler)
++                                 : h;
+       if (dir_coches && (fetch[0] & 0x3) == uint32_t(xenos::FetchConstantType::kTexture) &&
+           (((fetch[1] >> 12) << 12) & 0x1FFFFFFF) == dir_coches) {
+         toca_coches = true;
+@@ -1363,12 +1663,14 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+         if (const ImagenDk* pareja = CompaneraSombraCoches(capaz, ps->numero); pareja && capaz) {
+           pareja_h = dkMakeTextureHandle(VistaDe(*pareja, (fetch[3] >> 1) & 0xFFF, kSwizzleParejaSombra), cache.sampler);
+           sombra_minimo_dibujo = true;
++          signed_pair_selected = false;
+         }
+       }
+-      if (capaz) {
++      if (capaz || signed_pair_selected) {
+         texturas[16 + sampler.registro] = pareja_h;
+         n_texturas = std::max<uint32_t>(n_texturas, 16u + sampler.registro + 1u);
+       }
++      if (signed_pair_selected) vistas_firmadas |= uint16_t(1u << sampler.registro);
+       const float inv[2] = {cache.ancho ? 1.0f / float(cache.ancho) : 0.0f,
+                             cache.alto ? 1.0f / float(cache.alto) : 0.0f};
+       std::memcpy(compartidas + kPalabraInvTamano + sampler.registro * 2, inv, sizeof(inv));
+@@ -1381,6 +1683,7 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+     texturas_previas_.dir_coches = dir_coches;
+     std::memcpy(texturas_previas_.fetch.data(), r + kRegFetch, sizeof(uint32_t) * 96);
+     texturas_previas_.texturas = texturas;
++    texturas_previas_.vistas_firmadas = vistas_firmadas;
+     texturas_previas_.n_texturas = n_texturas;
+     std::memcpy(texturas_previas_.inversos.data(), compartidas + kPalabraInvTamano, sizeof(texturas_previas_.inversos));
+     texturas_previas_.tex0 = {tex0_ancho, tex0_alto, tex0_formato, tex0_sampler};
+@@ -1390,7 +1693,7 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+   // --- Upload space for everything this draw needs from here on, all in one slot
+   const uint32_t bytes_indices =
+       con_indices && !indices_almacen.gpu ? (indices_de_16 ? n_indices * 2 : n_indices * 4) : 0;
+-  const uint32_t bytes_vs = std::min<uint32_t>(p.vs->constantes_bytes, kRegistrosConstantes * 4);
++  const uint32_t bytes_vs = std::min<uint32_t>(vs_dibujo->constantes_bytes, kRegistrosConstantes * 4);
+   const uint32_t bytes_ps = ps ? std::min<uint32_t>(ps->constantes_bytes, kRegistrosConstantes * 4) : 0;
+   const uint32_t necesarios = bytes_vertices + bytes_indices + 16 + 3 * DK_UNIFORM_BUF_ALIGNMENT +
+                               std::max(bytes_vs, kUboBytesVs) + std::max(bytes_ps, kUboBytesPs) + kUboBytesCompartidas;
+@@ -1403,10 +1706,50 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+   }
+ 
+   // --- Render targets
+-  if (!g_.pase_valido || std::memcmp(g_.pase, claves, sizeof(claves)) != 0) {
++  const bool pass_changed = !g_.pase_valido || std::memcmp(g_.pase, claves, sizeof(claves)) != 0;
++  if (pass_changed && probe_pase_activo_) {
++    probe_.EndDraw(nucleo_);
++    probe_pase_activo_ = 0;
++  }
++  if (pass_changed) {
++    // v95: in the wedge state the guest does not resolve 1E1g3 (the exact 3C2 scene copy) into the shared 1040x592
++    // temp after resolving the bright 1E1g12 there; 3D5f2 then samples the bright 1E1g12 content as its scene input
++    // and outputs the white wedge. Re-do the resolve the normal frames do, just before 3D5f2, only when missing.
++    if (falta_resuelta_escena_ && ultima_resuelta_1e1g12_fotograma_ == fotograma_ && claves[0] &&
++        (((claves[0] >> 24) & 0xFFF) == 0x3D5) && (((claves[0] >> 16) & 0xF) == 2)) {
++      ImagenDk* escena = DestinoColor(0x1E1, 3, 1040);
++      auto it = resueltas_.find(ultima_resuelta_1e1g12_);
++      if (escena && it != resueltas_.end() && it->second.escrita &&
++          Copiar3D(*escena, 0, 0, 1040, 592, it->second.imagen, 0, 0, 1.0f)) {
++        ++it->second.imagen.version;
++        SombraMinimoResueltaEscrita(ultima_resuelta_1e1g12_);
++        ++escena_resuelta_inyectada_;
++        if (fotograma_ != 0 && (fotograma_ % 120) == 0) {
++          REXLOG_INFO("T3DOTM frame {} injected missing 1E1g3->{:08X} scene resolve before 3D5f2", fotograma_,
++                      ultima_resuelta_1e1g12_);
++        }
++      }
++      falta_resuelta_escena_ = false;
++    }
+     if (!EmpezarPase(claves, pitch)) {
+       return false;
+     }
++    if (fotograma_ != 0 && (fotograma_ % 120) == 0) {
++      REXLOG_INFO("T3DOTM frame {} pass-begin C0={:03X}f{} D={:03X}f{} pitch={} mask={:04X}", fotograma_,
++                  claves[0] ? uint32_t((claves[0] >> 24) & 0xFFF) : 0u,
++                  claves[0] ? uint32_t((claves[0] >> 16) & 0xF) : 0u,
++                  claves[4] ? uint32_t((claves[4] >> 24) & 0xFFF) : 0u,
++                  claves[4] ? uint32_t((claves[4] >> 16) & 0x1) : 0u, pitch, mascaras);
++    }
++  }
++  if (fotograma_ != 0 && (fotograma_ % 120) == 0) {
++    const uint64_t base0 = claves[0] ? ((claves[0] >> 24) & 0xFFF) : 0;
++    const uint64_t fmt0 = claves[0] ? ((claves[0] >> 16) & 0xF) : 0;
++    const uint64_t base4 = claves[4] ? ((claves[4] >> 24) & 0xFFF) : 0;
++    const uint64_t fmt4 = claves[4] ? ((claves[4] >> 16) & 0x1) : 0;
++    const uint64_t clave = base0 | (fmt0 << 12) | (base4 << 16) | (fmt4 << 28) | (uint64_t(pitch) << 32) |
++                           (uint64_t(mascaras & 0xFFFF) << 46);
++    ++probe_dibujos_por_pase_[clave];
+   }
+   DkCmdBuf cmd = nucleo_.comandos();
+ 
+@@ -1448,7 +1791,74 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+   }
+ 
+   // --- Specialization and shared constants
+-  uint32_t especializacion = entrada->especializacion;
++  // v194: feed post-swizzle TextureSign codes to the translated pixel shader. Each sampler
++  // gets one byte (2 bits per output component) in shared words 120/121/124/125. Codes 2 and 3
++  // are decoded in shader as unsigned-biased (2*u-1) and gamma; code 1 (signed) is logged and
++  // remains unsupported pending a signed-view implementation. This replaces the old gamma-only
++  // nibble table, which could not distinguish signed / unsigned-biased from gamma.
++  uint32_t gamma_masks[2] = {0, 0};
++  uint32_t biased_masks[2] = {0, 0};
++  uint32_t texture_sign_words[4] = {};
++  bool texture_sign_decode = false;
++  bool signed_pair_decode = false;
++  if (ps) {
++    for (const SamplerShader& sampler : ps->samplers) {
++      if (sampler.registro >= 16) {
++        continue;
++      }
++      const uint32_t* fetch = r + kRegFetch + uint32_t(sampler.registro) * 6;
++      if ((fetch[0] & 3u) != uint32_t(xenos::FetchConstantType::kTexture)) continue;
++      uint32_t gamma_bits = 0;
++      uint32_t biased_bits = 0;
++      uint32_t legacy_bits = 0;
++      // TextureSign is attached to the FETCH SOURCE component, while the shader's
++      // wfcDecodeTextureGamma mask is indexed by the post-fetch output component.
++      // The image view applies this swizzle before the shader helper runs. Mapping
++      // sign_x/y/z/w directly to output R/G/B/A therefore gamma-decodes the wrong
++      // channels whenever the guest fetch swizzle is not identity (common for Xenos
++      // packed formats such as 0x688 BGRA and channel-replicating normal maps).
++      const uint32_t fetch_swizzle = (fetch[3] >> 1) & 0xFFFu;
++      for (uint32_t output_channel = 0; output_channel < 4; ++output_channel) {
++        const uint32_t source_channel = (fetch_swizzle >> (output_channel * 3)) & 7u;
++        uint32_t sign = source_channel < 4 ? ((fetch[0] >> (2 + source_channel * 2)) & 3u) : 0u;
++        if (sign == uint32_t(xenos::TextureSign::kSigned) &&
++            !(vistas_firmadas & uint16_t(1u << sampler.registro))) {
++          sign = uint32_t(xenos::TextureSign::kUnsigned);
++        } else if (sign == uint32_t(xenos::TextureSign::kSigned)) {
++          signed_pair_decode = true;
++        }
++        if (((fetch[0] >> (2 + output_channel * 2)) & 3u) == 3u) {
++          legacy_bits |= uint32_t(1) << output_channel;
++        }
++        if (sign == uint32_t(xenos::TextureSign::kGamma)) gamma_bits |= uint32_t(1) << output_channel;
++        if (sign == uint32_t(xenos::TextureSign::kUnsignedBiased)) biased_bits |= uint32_t(1) << output_channel;
++        const uint32_t word = sampler.registro < 8 ? sampler.registro / 4 : 2 + (sampler.registro - 8) / 4;
++        const uint32_t byte_shift = (sampler.registro % 4) * 8;
++        texture_sign_words[word] |= sign << (byte_shift + output_channel * 2);
++        texture_sign_decode |= sign == uint32_t(xenos::TextureSign::kGamma) ||
++                               sign == uint32_t(xenos::TextureSign::kUnsignedBiased);
++      }
++      if (gamma_bits != legacy_bits) {
++        static uint32_t v193_swizzle_logs = 0;
++        if (v193_swizzle_logs < 24) {
++          ++v193_swizzle_logs;
++          REXLOG_INFO("[v194] gamma-sign swizzle frame {} target {:03X} sampler {} fetch {:08X} "
++                      "swizzle {:03X} mask {:X}->{:X}",
++                      fotograma_, uint32_t((claves[0] >> 24) & 0xFFF), sampler.registro,
++                      fetch[0], fetch_swizzle, legacy_bits, gamma_bits);
++        }
++      }
++      gamma_masks[sampler.registro / 8] |= gamma_bits << (4 * (sampler.registro % 8));
++      biased_masks[sampler.registro / 8] |= biased_bits << (4 * (sampler.registro % 8));
++    }
++  }
++  uint32_t especializacion = entrada_dibujo->especializacion;
++  if (texture_sign_decode) {
++    especializacion |= kSpecGammaTex;
++  }
++  if (signed_pair_decode) {
++    especializacion |= kSpecSignedFetch;
++  }
+   static const bool inv_tamano = REXCVAR_GET(nfsmw_nativo_inv_tamano_tex);
+   static const bool pcf_barato = REXCVAR_GET(nfsmw_nativo_pcf_barato);
+   if (inv_tamano) {
+@@ -1503,6 +1913,16 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+   }
+   compartidas[64] = (r[kRegBooleanos] & 0xFFFF) | ((r[kRegBooleanos + 4] & 0xFFFF) << 16);
+   compartidas[65] = 0;  // g_SwappedTexcoords
++  compartidas[126] = r[gr::XE_GPU_REG_SHADER_CONSTANT_LOOP_00 + 31] & 0xFF;  // i31.x (byte 504)
++  // g_ColorExpBias(I) = 2^bias: the RGBA output is scaled by RB_COLORn_INFO.color_exp_bias. The translated HLSL
++  // (XMOW 0.1.23 shader_common.h) reads the bias from shared words 0..3 instead of using a specialization bit.
++  for (uint32_t i = 0; i < 4; ++i) {
++    const uint32_t info = r[kInfoColor[i]];
++    const int32_t bias = int32_t(info << 6) >> 26;  // 6-bit signed at bit 20
++    compartidas[i] = uint32_t(bias) << 23;
++  }
++  // g_IndiceBase: the first vertex index of the draw; SV_VertexID counts from it after the -vmin base vertex.
++  compartidas[122] = vmin;
+   if (!(r[gr::XE_GPU_REG_PA_SU_VTX_CNTL] & 0x1)) {  // PixelCenter::kD3DZero
+     const float medio[2] = {1.0f / viewport[2], -1.0f / std::abs(viewport[3])};
+     std::memcpy(&compartidas[66], medio, sizeof(medio));
+@@ -1510,7 +1930,21 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+   std::memcpy(&compartidas[68], &umbral_alfa, sizeof(umbral_alfa));
+   compartidas[69] = funcion_alfa;
+   std::memcpy(&compartidas[70], ndc, sizeof(ndc));
+-  std::copy(entrada->remapeos.begin(), entrada->remapeos.end(), compartidas + 74);
++  // NDC Z (the Vulkan backend's ndc_scale[2]/ndc_offset[2]): with DX_CLIP_SPACE_DEF = 0 the guest clips in
++  // OpenGL -W..W space; deko3d clips in 0..W, so the translated VS remaps Z with 0.5 and 0.5. With the bit set
++  // (D3D clip space) the identity is used. With clipping disabled the XY no-clip path leaves Z untouched.
++  {
++    const bool clip_space_def = (r[gr::XE_GPU_REG_PA_CL_CLIP_CNTL] >> 19) & 0x1;
++    const float zscale = sin_recorte || clip_space_def ? 1.0f : 0.5f;
++    const float zoffset = sin_recorte || clip_space_def ? 0.0f : 0.5f;
++    std::memcpy(&compartidas[123], &zscale, sizeof(zscale));
++    std::memcpy(&compartidas[127], &zoffset, sizeof(zoffset));
++  }
++  std::copy(entrada_dibujo->remapeos.begin(), entrada_dibujo->remapeos.end(), compartidas + 74);
++  compartidas[120] = texture_sign_words[0];
++  compartidas[121] = texture_sign_words[1];
++  compartidas[124] = texture_sign_words[2];
++  compartidas[125] = texture_sign_words[3];
+ 
+   // --- The deferred sky (nfsmw_nativo_cielo_aplazado; the Vulkan path's criteria, explained there). The dome is the
+   // sky's pixel shader, opaque, testing depth without writing it, no stencil, 480 indices, the first draw of the
+@@ -1550,7 +1984,7 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+   AntesDe3D();  // a transfer recorded since the pass began (a cubemap's faces) is finished first
+ 
+   // --- Shaders
+-  const DkShader* vs = ShaderDe(*p.vs, especializacion, ps ? InfoDe(*ps).interpoladores : 0u);
++  const DkShader* vs = ShaderDe(*vs_dibujo, especializacion, ps ? InfoDe(*ps).interpoladores : 0u);
+   const DkShader* fs = ps ? ShaderDe(*ps, especializacion, 0, variante_ps) : (fs_vacio_valido_ ? &fs_vacio_ : nullptr);
+   if (!vs || !fs) {
+     return Rechazar(60, "shader sin DKSH");
+@@ -1721,10 +2155,10 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+       g_.tijera = tijera;
+     }
+   }
+-  if (!g_.valido || entrada != g_.entrada) {
+-    dkCmdBufBindVtxAttribState(cmd, entrada->atributos.data(), entrada->n_atributos);
+-    dkCmdBufBindVtxBufferState(cmd, entrada->estado_bufers.data(), uint32_t(entrada->enlaces.size()));
+-    g_.entrada = entrada;
++  if (!g_.valido || entrada_dibujo != g_.entrada) {
++    dkCmdBufBindVtxAttribState(cmd, entrada_dibujo->atributos.data(), entrada_dibujo->n_atributos);
++    dkCmdBufBindVtxBufferState(cmd, entrada_dibujo->estado_bufers.data(), uint32_t(entrada_dibujo->enlaces.size()));
++    g_.entrada = entrada_dibujo;
+   }
+   if (n_texturas && (!g_.valido || n_texturas > g_.n_texturas ||
+                      std::memcmp(texturas.data(), g_.texturas.data(), n_texturas * sizeof(DkResHandle)) != 0)) {
+@@ -1737,10 +2171,13 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+   // --- Uploads: vertices, indices and constants (the space was checked above: this slot)
+   cortar_etapa(2);
+   std::array<DkBufExtents, 16> bufers{};
+-  for (size_t b = 0; b < entrada->enlaces.size(); ++b) {
++  for (size_t b = 0; b < entrada_dibujo->enlaces.size(); ++b) {
+     const Origen& origen = origenes[b];
++    // Expanded RectangleList streams are temporary buffers: the same address can later hold other rectangles'
++    // vertices, so they take no part in the address-keyed dedupe or the geometry store.
++    const bool expandido = rectangulo_expandido[b];
+     // Kept from an earlier frame with the same content (or kept now, the second time it is seen unchanged).
+-    if (geometria_.activo()) {
++    if (!expandido && geometria_.activo()) {
+       const deko::AlmacenGeometria::Resultado en_almacen = geometria_.Buscar(
+           origen.datos, origen.bytes, uint64_t(origen.orden), origen.bytes, [&](uint8_t* destino, uint32_t&, uint32_t&) {
+             CopiarVertices(TrabajoCopia{origen.datos, destino, origen.bytes / 4, origen.orden});
+@@ -1752,25 +2189,30 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+       }
+     }
+     // The same guest range in the same order already copied in this work slot: bound again, not copied.
+-    const uint64_t direccion = uint64_t(reinterpret_cast<uintptr_t>(origen.datos));
+-    uint64_t ya = 0;
+-    if (dedupe_.Buscar(direccion, origen.bytes, uint32_t(origen.orden), ya)) {
+-      bufers[b] = {DkGpuAddr(ya), origen.bytes};
+-      continue;
++    uint64_t direccion = 0;
++    if (!expandido) {
++      direccion = uint64_t(reinterpret_cast<uintptr_t>(origen.datos));
++      uint64_t ya = 0;
++      if (dedupe_.Buscar(direccion, origen.bytes, uint32_t(origen.orden), ya)) {
++        bufers[b] = {DkGpuAddr(ya), origen.bytes};
++        continue;
++      }
+     }
+     const deko::Subida s = nucleo_.Reservar(origen.bytes, 16);
+     if (!s) {
+       return Rechazar(13, "sin sitio en el anillo de subida");
+     }
+     CopiarVertices(TrabajoCopia{origen.datos, s.cpu, origen.bytes / 4, origen.orden});
+-    dedupe_.Anotar(direccion, origen.bytes, uint32_t(origen.orden), uint64_t(s.gpu));
++    if (!expandido) {
++      dedupe_.Anotar(direccion, origen.bytes, uint32_t(origen.orden), uint64_t(s.gpu));
++    }
+     bufers[b] = {s.gpu, origen.bytes};
+   }
+   // One call per buffer. deko3d 0.5.0's dkCmdBufBindVtxBuffers reserves 5 words per buffer and writes 6: with n
+   // buffers near the end of a command memory piece, up to n - 1 words land in the next piece, the next command
+   // overwrites them and the GPU reads that command's header as data (the console's GPU method error of 2026-10-09,
+   // HowToDeko3d.md, section 6, item 17). With one buffer, the 5 reserved words leave room for the sixth.
+-  for (size_t b = 0; b < entrada->enlaces.size(); ++b) {
++  for (size_t b = 0; b < entrada_dibujo->enlaces.size(); ++b) {
+     dkCmdBufBindVtxBuffers(cmd, uint32_t(b), &bufers[b], 1);
+   }
+   cortar_etapa(3);
+@@ -1920,7 +2362,7 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+     // the work is not closed with it pending (CerrarTrabajo emits it).
+     cielo_.estado = g_;
+     cielo_.bufers = bufers;
+-    cielo_.n_bufers = uint32_t(entrada->enlaces.size());
++    cielo_.n_bufers = uint32_t(entrada_dibujo->enlaces.size());
+     cielo_.con_indices = con_indices;
+     cielo_.indices_de_16 = indices_de_16;
+     cielo_.indices = dir_indices;
+@@ -1942,6 +2384,61 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+     // empty 1x1 textures (3), and writing only target 0 (4): which part of its cost is the sampling, the texture
+     // reads or the outputs.
+     const uint32_t elementos = con_indices ? n_indices : cuenta;
++    const bool es_pase_3c2 = claves[0] && (((claves[0] >> 24) & 0xFFF) == 0x3C2) &&
++                              (((claves[0] >> 16) & 0xF) == 3) && pitch == 1040;
++    const bool probe_3c2 = fotograma_ != 0 && (fotograma_ % 120) == 0 && es_pase_3c2;
++    const bool probe_depthonly = fotograma_ != 0 && (fotograma_ % 120) == 0 && !claves[0] && claves[4] &&
++                                 (((claves[4] >> 24) & 0xFFF) == 0) && (((claves[4] >> 16) & 0x1) == 1) &&
++                                 pitch == 1040 && mascaras == 0;
++    if (probe_depthonly && dibujos_en_pase_ == 0) {
++      REXLOG_INFO("T3DOTM frame {} depth1040 first draw: mask {:04X} viewport {}x{} scissor {}x{} zrange {:.4f}..{:.4f} "
++                  "bias {:.4f},{:.4f} clip {:08X} depth {:08X}",
++                  fotograma_, mascaras, uint32_t(std::abs(viewport[2])), uint32_t(std::abs(viewport[3])),
++                  tijera.width, tijera.height, viewport[4], viewport[5], sesgo[0], sesgo[1],
++                  r[gr::XE_GPU_REG_PA_CL_CLIP_CNTL], control_profundidad);
++    }
++    if (fotograma_ != 0 && (fotograma_ % 120) == 0 && dibujos_en_pase_ == 0) {
++      // v85: first draw of every pass on probe frames, to identify the post-process shaders (and their gamma masks)
++      // between 3C2 and the final image where the frame 3240/3360 white wedge appears.
++      REXLOG_INFO("T3DOTM frame {} trace pass draw0: C0 {:03X}f{} pitch {} mask {:04X} VS {:016X} PS {:016X} "
++                  "elements {} ntex {} gamma {:08X}/{:08X} biased {:08X}/{:08X} vp {}x{} sc {}x{} depth {:08X} blend0 {:08X}",
++                  fotograma_, uint32_t((claves[0] >> 24) & 0xFFF), uint32_t((claves[0] >> 16) & 0xF), pitch,
++                  mascaras, p.vs->huella, p.ps ? p.ps->huella : 0, elementos, n_texturas, gamma_masks[0],
++                  gamma_masks[1], biased_masks[0], biased_masks[1], uint32_t(std::abs(viewport[2])),
++                  uint32_t(std::abs(viewport[3])), tijera.width, tijera.height, control_profundidad,
++                  r[gr::XE_GPU_REG_RB_BLENDCONTROL0]);
++    }
++    if (fotograma_ != 0 && (fotograma_ % 120) == 0 && dibujos_en_pase_ == 0) {
++      const uint32_t c0base = uint32_t((claves[0] >> 24) & 0xFFF);
++      const uint32_t c0fmt = uint32_t((claves[0] >> 16) & 0xF);
++      if ((c0base == 0x1E1 && c0fmt == 12) || (c0base == 0x3D5 && c0fmt == 2)) {
++        // v89: the 1E1f12 bright-pass output is the first target that freezes at the wedge (frame 4440 of the v88
++        // log); log its UBO so the discard condition / exposure path can be compared with the frame before.
++        float vf[256 * 4];
++        std::memcpy(vf, &r[kRegConstantesPs], sizeof(vf));
++        std::string linea = fmt::format(
++            "T3DOTM frame {} postps: C0 {:03X}f{} VS {:016X} PS {:016X} ntex {} tex0 {}x{} fmt {} sampler {} "
++            "gamma {:08X}/{:08X} biased {:08X}/{:08X} spec {:08X}",
++            fotograma_, c0base, c0fmt, p.vs->huella, p.ps ? p.ps->huella : 0, n_texturas, tex0_ancho, tex0_alto,
++            tex0_formato, tex0_sampler, gamma_masks[0], gamma_masks[1], biased_masks[0], biased_masks[1],
++            especializacion);
++        for (uint32_t s = 0; s < 16; ++s) {
++          if (probe_sam_ancho[s]) {
++            linea += fmt::format(" S{}={}x{}f{}e{}", s, probe_sam_ancho[s], probe_sam_alto[s], probe_sam_formato[s],
++                                 probe_sam_exp[s]);
++          }
++        }
++        for (uint32_t i = 0; i < 9; ++i) {
++          linea += fmt::format(" v{}[{:.6g},{:.6g},{:.6g},{:.6g}]", i, vf[i * 4], vf[i * 4 + 1], vf[i * 4 + 2],
++                               vf[i * 4 + 3]);
++        }
++        for (uint32_t i = 253; i <= 255; ++i) {
++          linea += fmt::format(" v{}[{:.6g},{:.6g},{:.6g},{:.6g}]", i, vf[i * 4], vf[i * 4 + 1], vf[i * 4 + 2],
++                               vf[i * 4 + 3]);
++        }
++        REXLOG_INFO("{}", linea);
++      }
++    }
+     const bool variantes = repetir && n_texturas && elementos <= 6 && REXCVAR_GET(nfsmw_dk_perfil_variantes);
+     uint32_t veces[5] = {0, 1};
+     uint32_t n_veces = repetir ? 2 : 1;
+@@ -1987,10 +2484,149 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+         }
+         dkCmdBufReportCounter(cmd, DkCounter_Timestamp, marca_vez);
+       }
+-      if (con_indices) {
+-        dkCmdBufDrawIndexed(cmd, primitiva, n_indices, 1, 0, -int32_t(vmin), 0);
+-      } else {
+-        dkCmdBufDraw(cmd, primitiva, cuenta, 1, 0, 0);
++      const bool probe_quad_composicion = probe_3c2 && p.vs->huella == 0x9E8EF3FE4A44C308ull &&
++                                          p.ps && p.ps->huella == 0xA4599BE9C5E24809ull;
++      // v197: a diagnostic probe must not change the guest image. The old v81 probe_skip_small
++      // suppressed these two 3C2 draws on every 120-frame sample. PS A4599BE9C5E24809 is not a
++      // no-op: its HLSL reads S0 and S1 and writes non-constant RGB; PS 453AC116E03EB5AE samples
++      // a texture as well. The resulting saved 3C2/FINAL captures therefore omitted real scene
++      // layers and falsely reported an all-black target. Keep the samples, but always execute them.
++      const bool probe_skip_small = false;
++      if ((probe_3c2 || probe_depthonly) && k + 1 == n_veces && !probe_pase_activo_ && !probe_skip_small &&
++          !probe_quad_composicion) {
++        if (probe_.BeginDraw(nucleo_, fotograma_, p.vs->huella, p.ps ? p.ps->huella : 0, elementos,
++                             r[gr::XE_GPU_REG_PA_CL_CLIP_CNTL], control_profundidad)) {
++          probe_pase_activo_ = probe_3c2 ? 1u : 2u;
++          REXLOG_INFO("T3DOTM frame {} {} pass-counter begin: mask {:04X} viewport {}x{} scissor {}x{} zrange "
++                      "{:.4f}..{:.4f} bias {:.4f},{:.4f} clip {:08X} depth {:08X}",
++                      fotograma_, probe_3c2 ? "3C2" : "depth1040", mascaras, uint32_t(std::abs(viewport[2])),
++                      uint32_t(std::abs(viewport[3])), tijera.width, tijera.height, viewport[4], viewport[5],
++                      sesgo[0], sesgo[1], r[gr::XE_GPU_REG_PA_CL_CLIP_CNTL], control_profundidad);
++          if (probe_3c2) {
++            auto fconst = [&](uint32_t reg) {
++              float v = 0.0f;
++              std::memcpy(&v, &r[reg], sizeof(v));
++              return v;
++            };
++            REXLOG_INFO("T3DOTM frame {} 3C2 first draw: index {} ntex {} tex0 {}x{} fmt {} sampler {} "
++                        "PSconst v4 {:.5g} v5 ({:.5g},{:.5g},{:.5g}) v6 ({:.5g},{:.5g},{:.5g}) v255 {:.5g} "
++                        "blend0 {:08X} colorcontrol {:08X}",
++                        fotograma_, dibujos_en_pase_, n_texturas, tex0_ancho, tex0_alto, tex0_formato, tex0_sampler,
++                        fconst(kRegConstantesPs + 16), fconst(kRegConstantesPs + 20), fconst(kRegConstantesPs + 21),
++                        fconst(kRegConstantesPs + 22), fconst(kRegConstantesPs + 24), fconst(kRegConstantesPs + 25),
++                        fconst(kRegConstantesPs + 26), fconst(kRegConstantesPs + 255 * 4),
++                        r[gr::XE_GPU_REG_RB_BLENDCONTROL0], r[gr::XE_GPU_REG_RB_COLORCONTROL]);
++          }
++        }
++      }
++      if (probe_3c2) {
++        REXLOG_INFO("T3DOTM frame {} 3C2 draw {}: VS {:016X} PS {:016X} elements {}", fotograma_, dibujos_en_pase_,
++                    p.vs->huella, p.ps ? p.ps->huella : 0, elementos);
++        if (dibujos_en_pase_ == 0) {
++          REXLOG_INFO("T3DOTM frame {} 3C2 gamma masks: w124 {:08X} w125 {:08X} spec {:08X}", fotograma_,
++                      gamma_masks[0], gamma_masks[1], especializacion);
++        }
++      }
++      if (fotograma_ != 0 && (fotograma_ % 120) == 0 && probe_3c2 && elementos <= 20) {
++        auto fconst = [&](uint32_t reg) {
++          float v = 0.0f;
++          std::memcpy(&v, &r[reg], sizeof(v));
++          return v;
++        };
++        REXLOG_INFO("T3DOTM frame {} 3C2 small draw {}: VS {:016X} PS {:016X} elements {} viewport {}x{} scissor {}x{} "
++                    "ntex {} tex0 {}x{} fmt {} v3 {:.5g} v4 {:.5g} v5 {:.5g},{:.5g},{:.5g} v6 {:.5g},{:.5g},{:.5g} "
++                    "v7 {:.5g},{:.5g},{:.5g} v255 {:.5g} skip {} blend0 {:08X} cc {:08X}",
++                    fotograma_, dibujos_en_pase_, p.vs->huella, p.ps ? p.ps->huella : 0, elementos,
++                    uint32_t(std::abs(viewport[2])), uint32_t(std::abs(viewport[3])), tijera.width, tijera.height,
++                    n_texturas, tex0_ancho, tex0_alto, tex0_formato, fconst(kRegConstantesPs + 12),
++                    fconst(kRegConstantesPs + 16), fconst(kRegConstantesPs + 20), fconst(kRegConstantesPs + 21),
++                    fconst(kRegConstantesPs + 22), fconst(kRegConstantesPs + 24), fconst(kRegConstantesPs + 25),
++                    fconst(kRegConstantesPs + 26), fconst(kRegConstantesPs + 28), fconst(kRegConstantesPs + 29),
++                    fconst(kRegConstantesPs + 30), fconst(kRegConstantesPs + 255 * 4), probe_skip_small,
++                    r[gr::XE_GPU_REG_RB_BLENDCONTROL0], r[gr::XE_GPU_REG_RB_COLORCONTROL]);
++      }
++      if (probe_3c2 && !probe_skip_small && p.ps) {
++        static uint64_t visto_en_frame = ~0ull;
++        static uint64_t vistos_vs[128] = {};
++        static uint64_t vistos_ps[128] = {};
++        static uint32_t n_vistos = 0;
++        if (visto_en_frame != fotograma_) {
++          visto_en_frame = fotograma_;
++          n_vistos = 0;
++        }
++        bool visto = false;
++        for (uint32_t z = 0; z < n_vistos; ++z) {
++          if (vistos_vs[z] == p.vs->huella && vistos_ps[z] == p.ps->huella) {
++            visto = true;
++            break;
++          }
++        }
++        if (!visto && n_vistos < 128) {
++          vistos_vs[n_vistos] = p.vs->huella;
++          vistos_ps[n_vistos] = p.ps->huella;
++          ++n_vistos;
++          auto fc = [&](uint32_t reg) {
++            float v = 0.0f;
++            std::memcpy(&v, &r[reg], sizeof(v));
++            return v;
++          };
++          // v80 read reg+0 then added +1/+2/+3 to the VALUE, so only the first component was real. v81 reads the
++          // four components propertly (vX (x,y,z,w)).
++          char estado[1200];
++          size_t escrito = 0;
++          static constexpr uint32_t keVectores[] = {3, 4, 5, 6, 7, 8, 13, 14, 253, 254, 255};
++          for (uint32_t vec : keVectores) {
++            if (escrito + 80 >= sizeof(estado)) {
++              break;
++            }
++            const int n = std::snprintf(estado + escrito, sizeof(estado) - escrito,
++                                        "v%u (%.4g,%.4g,%.4g,%.4g) ", vec,
++                                        fc(kRegConstantesPs + vec * 4 + 0), fc(kRegConstantesPs + vec * 4 + 1),
++                                        fc(kRegConstantesPs + vec * 4 + 2), fc(kRegConstantesPs + vec * 4 + 3));
++            if (n <= 0) {
++              break;
++            }
++            escrito += size_t(n);
++          }
++          REXLOG_INFO("T3DOTM frame {} 3C2 pair state {}: VS {:016X} PS {:016X} e {} ntex {} tex0 {}x{} fmt {} "
++                      "blend0 {:08X} cc {:08X} {}", fotograma_, dibujos_en_pase_, p.vs->huella, p.ps->huella,
++                      elementos, n_texturas, tex0_ancho, tex0_alto, tex0_formato,
++                      r[gr::XE_GPU_REG_RB_BLENDCONTROL0], r[gr::XE_GPU_REG_RB_COLORCONTROL], estado);
++        }
++      }
++      if (!probe_skip_small) {
++        if (con_indices) {
++          dkCmdBufDrawIndexed(cmd, primitiva, n_indices, 1, 0, -int32_t(vmin), 0);
++        } else {
++          dkCmdBufDraw(cmd, primitiva, cuenta, 1, 0, 0);
++        }
++      }
++      if (probe_3c2 && !probe_skip_small) {
++        const uint32_t indice = dibujos_en_pase_;
++        // v82: the v81 trace showed the centre going 64 -> 6 -> 0 between draws 75 and 125 (world material draws).
++        // Sample after every draw in the 60-150 range, plus a right-edge strip at 100/125 (the area the user
++        // reports as normal), so the exact covering draw and whether the right strip is still intact are visible.
++        if (indice == 2 || indice == 10 || (indice >= 25 && indice <= 400 && (indice % 25) == 0) ||
++            (indice >= 60 && indice <= 150)) {
++          if (auto it = destinos_.find((uint64_t(0x3C2) << 20) | (uint64_t(3) << 16) | pitch);
++              it != destinos_.end()) {
++            const ImagenDk& img = it->second;
++            if (probe_.WantsSample(fotograma_, img.formato, img.ancho, img.alto)) {
++              char label[48];
++              std::snprintf(label, sizeof(label), "3C2@%u", indice);
++              auto cc = nucleo_.comandos();
++              dkCmdBufBarrier(cc, DkBarrier_Full, DkInvalidateFlags_Image);
++              probe_.Record(nucleo_, label, img.imagen, img.formato, 0, 0, img.ancho, img.alto);
++              dkCmdBufBarrier(cc, DkBarrier_Full, DkInvalidateFlags_Image);
++              if (indice == 100 || indice == 125) {
++                if (probe_.WantsSample(fotograma_, img.formato, img.ancho, img.alto)) {
++                  std::snprintf(label, sizeof(label), "3C2R@%u", indice);
++                  probe_.Record(nucleo_, label, img.imagen, img.formato, 930, 0, img.ancho - 930, img.alto);
++                }
++              }
++            }
++          }
++        }
+       }
+       if (marcar) {
+         dkCmdBufReportCounter(cmd, DkCounter_Timestamp, marca_vez + 16);
+diff --git a/src/x360/deko/texturas.cpp b/src/x360/deko/texturas.cpp
+index 8118904..30b6b0e 100644
+--- a/src/x360/deko/texturas.cpp
++++ b/src/x360/deko/texturas.cpp
+@@ -67,6 +67,34 @@ bool TipoCubo(uint16_t tipo) { return tipo == 9 || tipo == 14; }     // TextureC
+ 
+ uint32_t Log2Bytes(uint32_t bytes) { return bytes >= 16 ? 4 : bytes >= 8 ? 3 : bytes >= 4 ? 2 : bytes >= 2 ? 1 : 0; }
+ 
++// Bytes per texel of a host color format the renderer creates for render targets and resolved textures.
++uint32_t BytesPorTexel(DkImageFormat formato) {
++  switch (formato) {
++    case DkImageFormat_R8_Unorm:
++      return 1;
++    case DkImageFormat_R16_Unorm:
++    case DkImageFormat_R16_Float:
++    case DkImageFormat_RG8_Unorm:
++      return 2;
++    case DkImageFormat_RGBA8_Unorm:
++    case DkImageFormat_RGB10A2_Unorm:
++    case DkImageFormat_RG16_Unorm:
++    case DkImageFormat_RG16_Float:
++    case DkImageFormat_R32_Float:
++      return 4;
++    case DkImageFormat_RGBA16_Unorm:
++    case DkImageFormat_RGBA16_Float:
++    case DkImageFormat_RGBA16_Snorm:
++    case DkImageFormat_RG16_Snorm:
++    case DkImageFormat_RG32_Float:
++      return 8;
++    case DkImageFormat_RGBA32_Float:
++      return 16;
++    default:
++      return 4;
++  }
++}
++
+ // The fetch constant's swizzle through the channels the host format has (GuestToHostSwizzle; MapeoComponentes in
+ // the Vulkan backend). DkImageSwizzle is VkComponentSwizzle minus one.
+ void Swizzle(uint32_t swizzle_guest, uint16_t swizzle_host, DkImageSwizzle salida[4]) {
+@@ -82,6 +110,55 @@ void Swizzle(uint32_t swizzle_guest, uint16_t swizzle_host, DkImageSwizzle salid
+   }
+ }
+ 
++DkImageFormat FormatoSnorm(DkImageFormat format) {
++  switch (format) {
++    case DkImageFormat_R8_Unorm: return DkImageFormat_R8_Snorm;
++    case DkImageFormat_RG8_Unorm: return DkImageFormat_RG8_Snorm;
++    case DkImageFormat_RGBA8_Unorm: return DkImageFormat_RGBA8_Snorm;
++    case DkImageFormat_R16_Unorm: return DkImageFormat_R16_Snorm;
++    case DkImageFormat_RG16_Unorm: return DkImageFormat_RG16_Snorm;
++    case DkImageFormat_RGBA16_Unorm: return DkImageFormat_RGBA16_Snorm;
++    case DkImageFormat_R_BC4_Unorm: return DkImageFormat_R_BC4_Snorm;
++    case DkImageFormat_RG_BC5_Unorm: return DkImageFormat_RG_BC5_Snorm;
++    default: return DkImageFormat_None;
++  }
++}
++
++bool TieneSignoFirmado(const uint32_t* fetch) {
++  if ((fetch[0] & 3u) != uint32_t(xenos::FetchConstantType::kTexture)) return false;
++  for (uint32_t channel = 0; channel < 4; ++channel) {
++    if (((fetch[0] >> (2 + channel * 2)) & 3u) == uint32_t(xenos::TextureSign::kSigned)) return true;
++  }
++  return false;
++}
++
++DkImageFormat SignedViewForFetch(DkImageFormat format, const uint32_t* fetch, uint16_t swizzle_host) {
++  if ((fetch[0] & 3u) != uint32_t(xenos::FetchConstantType::kTexture)) return DkImageFormat_None;
++  const uint32_t swizzle = (fetch[3] >> 1) & 0xFFFu;
++  bool signed_used = false;
++  for (uint32_t output = 0; output < 4; ++output) {
++    const uint32_t source = (swizzle >> (output * 3)) & 7u;
++    if (source >= 4) continue;
++    const uint32_t host = (swizzle_host >> (source * 3)) & 7u;
++    if (host >= 4) continue;
++    signed_used |= ((fetch[0] >> (2 + source * 2)) & 3u) == uint32_t(xenos::TextureSign::kSigned);
++  }
++  if (!signed_used) return DkImageFormat_None;
++  // Float samples already preserve signed values; bind the same float-format view as the pair.
++  switch (format) {
++    case DkImageFormat_R16_Float:
++    case DkImageFormat_R32_Float:
++    case DkImageFormat_RG16_Float:
++    case DkImageFormat_RG32_Float:
++    case DkImageFormat_RGB32_Float:
++    case DkImageFormat_RGBA16_Float:
++    case DkImageFormat_RGBA32_Float:
++      return format;
++    default:
++      return FormatoSnorm(format);
++  }
++}
++
+ // The original untiling, block by block (when the block is not a power of two bytes, which no format here has).
+ void LeerNivelMosaicoDeSiempre(const uint8_t* origen, uint32_t pitch_bloques, uint32_t log2, uint32_t bytes, uint32_t ox,
+                                uint32_t oy, uint32_t bx, uint32_t by, uint32_t bx_host, uint8_t* destino) {
+@@ -202,8 +279,11 @@ void RenderDk::EscribirDescriptorImagen(uint32_t ranura, const DkImageView& vist
+                    sizeof(d));
+ }
+ 
+-uint32_t RenderDk::VistaDe(const ImagenDk& imagen, uint32_t swizzle_guest, uint16_t swizzle_host) {
+-  const uint64_t clave = (imagen.serie << 24) ^ (uint64_t(swizzle_guest & 0xFFF) << 12) ^ swizzle_host;
++uint32_t RenderDk::VistaDe(const ImagenDk& imagen, uint32_t swizzle_guest, uint16_t swizzle_host,
++                           DkImageFormat formato_vista) {
++  const uint64_t datos_clave[4] = {imagen.serie, swizzle_guest & 0xFFFu, swizzle_host,
++                                   uint32_t(formato_vista)};
++  const uint64_t clave = XXH3_64bits(datos_clave, sizeof(datos_clave));
+   if (const auto it = vistas_.find(clave); it != vistas_.end()) {
+     return it->second;
+   }
+@@ -214,6 +294,7 @@ uint32_t RenderDk::VistaDe(const ImagenDk& imagen, uint32_t swizzle_guest, uint1
+   }
+   DkImageView v;
+   dkImageViewDefaults(&v, &imagen.imagen);
++  if (formato_vista != DkImageFormat_None) v.format = formato_vista;
+   Swizzle(swizzle_guest, swizzle_host, v.swizzle);
+   if (imagen.profundidad) {
+     v.dsSource = DkDsSource_Depth;
+@@ -385,10 +466,11 @@ bool RenderDk::LeerVolumen(const uint32_t* f, const FormatoDk& tf, uint32_t bloq
+ // ---- The texture of a fetch constant
+ 
+ uint32_t RenderDk::PrepararTextura(const uint32_t* f, uint16_t tipo_shader, uint32_t& ancho_out, uint32_t& alto_out,
+-                                   bool& puntual, uint64_t& valido_hasta) {
++                                   bool& puntual, uint64_t& valido_hasta, uint32_t& ranura_firmada) {
+   ancho_out = 0;  // 0 = unknown (1/size is not written)
+   alto_out = 0;
+   puntual = false;
++  ranura_firmada = 0;
+   valido_hasta = fotograma_;
+   if ((f[0] & 0x3) != uint32_t(xenos::FetchConstantType::kTexture)) {
+     return VaciaDe(tipo_shader);
+@@ -404,9 +486,6 @@ uint32_t RenderDk::PrepararTextura(const uint32_t* f, uint16_t tipo_shader, uint
+     Avisar(29, "la dimension de la textura no es la que declara el shader: se usa una vacia");
+     return VaciaDe(tipo_shader);
+   }
+-  if ((f[0] >> 2) & 0xFF) {
+-    Avisar(31, "texturas con signo o gamma: se leen sin signo");
+-  }
+   const uint32_t swizzle = (f[3] >> 1) & 0xFFF;
+   const uint32_t base = (f[1] >> 12) << 12;
+   if (!cubo && !volumen) {
+@@ -417,11 +496,38 @@ uint32_t RenderDk::PrepararTextura(const uint32_t* f, uint16_t tipo_shader, uint
+       if (resuelta->profundidad) {
+         // A depth copy (k_24_8): depth in R, which the fetch swizzle distributes; read unfiltered.
+         puntual = true;
++        if (TieneSignoFirmado(f)) Avisar(31, "TextureSign::kSigned sobre depth resolve no tiene SNORM view");
+         return VistaDe(*resuelta, swizzle, kSwizzleRRRR);
+       }
+       // The emulation's copy swaps channels in memory (copy_dest_swap) and the fetch swizzle undoes it; here the copy
+       // is image to image, so the swap goes into the host channels.
+-      return VistaDe(*resuelta, swizzle, resuelta->intercambio_rb ? kSwizzleBGRA : kSwizzleRGBA);
++      const uint16_t host_swizzle = resuelta->intercambio_rb ? kSwizzleBGRA : kSwizzleRGBA;
++      const DkImageFormat signed_view = SignedViewForFetch(resuelta->formato, f, host_swizzle);
++      if (TieneSignoFirmado(f)) {
++        if (signed_view == DkImageFormat_None) {
++          static uint32_t signed_unhandled_logs = 0;
++          if (signed_unhandled_logs < 24) {
++            ++signed_unhandled_logs;
++            REXLOG_WARN("[v196] no signed companion view for resolved fetch: base {:08X} host fmt {} "
++                        "fetch0 {:08X} fetch1 {:08X} swizzle {:03X}",
++                        base, uint32_t(resuelta->formato), f[0], f[1], swizzle);
++          }
++        } else if (signed_view != resuelta->formato) {
++          static uint32_t signed_views = 0;
++          if (signed_views < 24) {
++            ++signed_views;
++            REXLOG_INFO("[v196] signed companion resolved view {}: base {:08X} fmt {}->{}",
++                        signed_views, base, uint32_t(resuelta->formato), uint32_t(signed_view));
++          }
++        }
++      }
++      const uint32_t normal_slot = VistaDe(*resuelta, swizzle, host_swizzle);
++      if (signed_view != DkImageFormat_None) {
++        ranura_firmada = signed_view == resuelta->formato
++                             ? normal_slot
++                             : VistaDe(*resuelta, swizzle, host_swizzle, signed_view);
++      }
++      return normal_slot;
+     }
+   }
+   const uint32_t formato = f[1] & 0x3F;
+@@ -430,6 +536,25 @@ uint32_t RenderDk::PrepararTextura(const uint32_t* f, uint16_t tipo_shader, uint
+     Avisar(400 + formato, "formato de textura todavia no soportado: se usa una vacia");
+     return VaciaDe(tipo_shader);
+   }
++  const DkImageFormat signed_view = SignedViewForFetch(tf.formato, f, tf.swizzle_host);
++  if (TieneSignoFirmado(f)) {
++    if (signed_view == DkImageFormat_None) {
++      static uint32_t signed_unhandled_logs = 0;
++      if (signed_unhandled_logs < 24) {
++        ++signed_unhandled_logs;
++        REXLOG_WARN("[v196] no signed companion view for fetch: base {:08X} guest fmt {} host fmt {} "
++                    "fetch0 {:08X} fetch1 {:08X} swizzle {:03X}",
++                    base, formato, uint32_t(tf.formato), f[0], f[1], swizzle);
++      }
++      } else if (signed_view != tf.formato) {
++        static uint32_t signed_views = 0;
++        if (signed_views < 24) {
++          ++signed_views;
++          REXLOG_INFO("[v196] signed companion texture view {}: base {:08X} format {}->{} swizzle {:03X}",
++                      signed_views, base, formato, uint32_t(signed_view), swizzle);
++        }
++      }
++    }
+   // size_2d: 13 + 13 bits; size_3d: 11 + 11 + 10 bits (xenos.h).
+   const uint32_t ancho = volumen ? (f[2] & 0x7FF) + 1 : (f[2] & 0x1FFF) + 1;
+   const uint32_t alto = volumen ? ((f[2] >> 11) & 0x7FF) + 1 : ((f[2] >> 13) & 0x1FFF) + 1;
+@@ -520,19 +645,19 @@ uint32_t RenderDk::PrepararTextura(const uint32_t* f, uint16_t tipo_shader, uint
+     bool resueltas = true;
+     for (uint32_t c = 0; c < 6 && resueltas; ++c) {
+       caras[c] = TexturaResuelta(uint32_t((dir_base + c * zancada_cara) & 0x1FFFFFFF));
+-      resueltas = caras[c] && !caras[c]->profundidad && caras[c]->formato == DkImageFormat_RGBA8_Unorm &&
++      resueltas = caras[c] && !caras[c]->profundidad && caras[c]->formato == caras[0]->formato &&
+                   caras[c]->ancho >= ancho && caras[c]->alto >= alto;
+     }
+     if (resueltas) {
+       TexturaDk& cubo_resuelto = texturas_[clave ^ 0x9E3779B97F4A7C15ull];
+       if (!cubo_resuelto.imagen.viva) {
+-        if (!CrearImagen(cubo_resuelto.imagen, DkImageType_Cubemap, DkImageFormat_RGBA8_Unorm, ancho, alto, 1, 1, 0,
++        if (!CrearImagen(cubo_resuelto.imagen, DkImageType_Cubemap, caras[0]->formato, ancho, alto, 1, 1, 0,
+                          "cubo de caras resueltas")) {
+           texturas_.erase(clave ^ 0x9E3779B97F4A7C15ull);
+           Avisar(32, "no se pudo crear una textura");
+           return VaciaDe(tipo_shader);
+         }
+-        cubo_resuelto.bytes = uint64_t(ancho) * alto * 4 * 6;
++        cubo_resuelto.bytes = uint64_t(ancho) * alto * BytesPorTexel(caras[0]->formato) * 6;
+         bytes_texturas_ += cubo_resuelto.bytes;
+         ++texturas_creadas_;
+         REXLOG_INFO("[deko3d] cubo {:08X} {}x{} con sus caras resueltas", base, ancho, alto);
+@@ -569,7 +694,9 @@ uint32_t RenderDk::PrepararTextura(const uint32_t* f, uint16_t tipo_shader, uint
+       }
+       ancho_out = cubo_resuelto.imagen.ancho;
+       alto_out = cubo_resuelto.imagen.alto;
+-      return VistaDe(cubo_resuelto.imagen, swizzle, caras[0]->intercambio_rb ? kSwizzleBGRA : kSwizzleRGBA);
++      const uint16_t host_swizzle = caras[0]->intercambio_rb ? kSwizzleBGRA : kSwizzleRGBA;
++      if (TieneSignoFirmado(f)) Avisar(31, "TextureSign::kSigned cubemap pair view is not implemented");
++      return VistaDe(cubo_resuelto.imagen, swizzle, host_swizzle);
+     }
+   }
+ 
+@@ -599,6 +726,13 @@ uint32_t RenderDk::PrepararTextura(const uint32_t* f, uint16_t tipo_shader, uint
+     }
+   }
+   const uint32_t ranura = VistaDe(textura.imagen, swizzle, tf.swizzle_host);
++  if (signed_view != DkImageFormat_None && !cubo && !volumen) {
++    ranura_firmada = signed_view == tf.formato
++                         ? ranura
++                         : VistaDe(textura.imagen, swizzle, tf.swizzle_host, signed_view);
++  } else if (TieneSignoFirmado(f) && (cubo || volumen)) {
++    Avisar(31, "TextureSign::kSigned cubemap/3D pair view is not implemented");
++  }
+   // Until its next check nothing about it changes: the draws' per-fetch cache keeps the answer that long.
+   auto listo = [&]() {
+     valido_hasta = textura.siguiente > fotograma_ ? textura.siguiente - 1 : fotograma_;
