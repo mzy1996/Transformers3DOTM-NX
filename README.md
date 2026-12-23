@@ -4,7 +4,58 @@ A native Nintendo Switch port of the Xbox360 version of Transformers: Dark of th
 
 **English** | [中文](README_zh.md)
 
-> This repository is a **source snapshot** of the porting project (first sync 2026-11-02, fix42 stage). Technical route: `rexglue-sdk` / `XenosRecomp` static recompilation + `mesa-switch` graphics backend, built into a Switch NRO via devkitPro + libnx.
+> **Mainline update (Build v263 — `t3dotm-nx-ultimate/`, Deko3D + Switch Full 4-Core Architecture)**:
+> The active production mainline now lives in **`t3dotm-nx-ultimate/`**, migrated onto the `renut_nx_ultimate_base` SDK with a native **Deko3D** Xenos GPU backend, full-game offline Xenos shader extraction & Maxwell `DKSH` precompilation (**6,513 shaders / 26,533 precompiled DKSH variants**), Switch **full 4-core (`CPU 0–3`, mask `0xF`)** UE3 thread scheduling, native ARM64 `av_lzo1x_decode` streaming acceleration, and Bink cutscene playback fixes.
+
+## Mainline Architecture (`t3dotm-nx-ultimate/`, Build v263)
+
+### Key Capabilities & Verified Hardware Fixes
+
+1. **Hardware-Accurate Xenos EDRAM & Post-Processing on Deko3D (`t3dotm-nx-ultimate/sdk/src/x360/deko/`)**:
+   - **32-bpp EDRAM format aliasing**: Canonicalizes Xenos `k_2_10_10_10_FLOAT` (`3`) with `k_2_10_10_10_FLOAT_AS_16_16_16_16` (`12`), and `2` with `10`, preserving all translucent particle VFX, horizontal headlight lens flares, cargo-bay volumetric light shafts, and weapon explosion fireballs across `Resolve`.
+   - **Signed `[-32, +32]` HDR fixed-point bloom**: Maps Xenos `k_16_16_16_16` / `k_16_16` render targets to `RGBA16_Float` / `RG16_Float` so HDR bloom peaks above `1.0` are never clamped, with exact unrounded `260x148` quarter-res resolve widths eliminating multi-pass Gaussian blur drift.
+   - **UE3 4xMSAA half-pitch depth/stencil & depth-aliased color fast-clears**: Redirects half-pitch 4xMSAA `VS 1E6883FCCDE1F688` fast clears to full-pitch 1xMSAA targets (fixing Scaleform main-menu stencil highlights and `45A` deferred light accumulation).
+   - **Post-`3C2` full-res (`1959D000`) & half-res (`18FF6000`) scene-depth sync + `+16 B` Maxwell vertex-fetch OOB guard**: Eliminates sun-shaft/fog foreground darkening and prevents Tegra X1 hardware OOB zeroing of 8-byte-stride `float2` full-screen quad corners (`v3 = (+1, -1)`).
+2. **Full-Game Offline Shader Extraction & Maxwell DKSH Precompilation (`t3dotm-nx-ultimate/wfc/tools/`)**:
+   - `t3dotm_extract_shaders.cpp`: Multi-threaded two-layer LZO1X UE3 `.xxx` + 28-byte `FCompressedShaderCodeCache` extractor scanning all 2,333 game files (`288,783` containers -> `6,059` unique PS + `369` disk template VS).
+   - `build_full_shader_pack.py`: Parallel `ds_hlsl` + 16-worker `DXC` SPIR-V pack builder producing `t3dotm-shaders.bin` (**6,513 shaders**: 450 VS + 6,063 PS), lazy-indexed at runtime in **~1.5 MB RAM**, paired with a conflict-free `[0..21]` bijective runtime VS template linker (`LinkTemplateVertexShader` in `wfc/switch/graphics.cpp`).
+   - `t3dotm_dksh_precompile.cpp`: Offline PC `SpirvAGlsl` + `uam` compiler generating `shadercache_dksh.bin` (**26,533 native Maxwell DKSH binaries**, including all 450 `kTodasLasSalidas (~0u)` VS fallbacks), binary-indexed on disk via `CacheDksh::VincularArchivo` in **~0.64 MB RAM**.
+3. **Switch Full 4-Core Scheduling, Bink Cutscene Fix & 30 FPS Optimizations**:
+   - **Full 4-core UE3 layout** (`four_core_mode = true`, `banjo_forwarder_program_id = "auto"`, `banjo_system_core = 2`): Auto-provisions 4-core forwarder `main.npdm` and isolates **Core 0** (UE3 `GameThread`), **Core 1** (Deko3D `GPU Commands` ring), **Core 2** (UE3 `RenderingThread`), and **Core 3** (Bink FMV decoder, async `.xxx` LZO streaming `hw_cpu >= 3`, 25%-capped XMA audio decoder, and background shader compiler), with automatic 3-core fallback.
+   - **Bink cutscene playback fix**: Zero-backoff every-frame rechecks and direct guest-RAM-to-ring `memcpy` uploads for non-tiled linear `R8_Unorm` Y/U/V video planes (`texturas.cpp`).
+   - **Native ARM64 LZO1X hook** (`REX_EXTERN(sub_82F79CA8)` in `wfc/switch/main.cpp`), **multi-variant resolved texture pooling** (`resueltas_inactivas_`), and **Maxwell lossless `DkImageFlags_HwCompression`** on resolved color targets.
+
+### Building `t3dotm-nx-ultimate` (Deko3D Switch NRO)
+
+```powershell
+# 1. (After running rexglue codegen into t3dotm-nx-ultimate/wfc/generated)
+python t3dotm-nx-ultimate/wfc/tools/apply_t3dotm_codegen_fixes.py
+python t3dotm-nx-ultimate/wfc/tools/apply_t3dotm_trainer.py
+
+# 2. Configure & build Switch NRO (devkitPro + devkitA64 + libnx + deko3d)
+cmake -G Ninja -S t3dotm-nx-ultimate/wfc/switch -B t3dotm-nx-ultimate/out/switch-wfc `
+  -DCMAKE_TOOLCHAIN_FILE=t3dotm-nx-ultimate/wfc/switch/devkitA64-libnx49.cmake `
+  -DREXSDK_DIR=t3dotm-nx-ultimate/sdk `
+  -DDEVKITPRO=C:/devkitPro `
+  -DREXGLUE_SWITCH_DEKO3D=ON `
+  -DT3DOTM_VULKAN_GRAPHICS=OFF `
+  -DT3DOTM_BUILD=263
+ninja -C t3dotm-nx-ultimate/out/switch-wfc t3dotm -j 8
+```
+
+### SD Card Deployment Layout (Deko3D Mainline)
+
+```text
+sdmc:/switch/Transformers3DOTM/
+├── T3DOTM.nro               # Built Switch executable (t3dotm-nx-ultimate/out/switch-wfc/t3dotm.nro)
+├── t3dotm-shaders.bin       # Precompiled full-game SPIR-V shader pack (6,513 shaders, lazy-indexed)
+├── shadercache_dksh.bin     # Precompiled native Maxwell DKSH cache (26,533 variants, disk-indexed)
+├── T3DOTM.toml              # Port configuration
+├── game/                    # Retail Xbox 360 game files (default.xex, TransGame/...)
+└── update/                  # Optional TU1 overlay (default.xexp, TransGame/...)
+```
+
+---
 
 ## Repository Contents and Exclusions
 

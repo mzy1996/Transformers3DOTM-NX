@@ -1,0 +1,149 @@
+# katamari-nx: guest functions with a HAND-WRITTEN native (app/src/cpu/hot/banjo_hand_natives.h, namespace
+# banjo::hand::n_<id>; Katamari's are at the end of that file). tools/localize_native.py puts each in front of the
+# generated copy of its function wherever that copy is used (banjo-nx's docs/enhancements.md, "Hand-written natives").
+#
+#   <address or generated name> [id=<namespace suffix>] [exact=<registers>]
+#
+# exact: registers the original writes back that the native leaves exactly as the original does. Since the
+# register-diet codegen (2026-10-30 evening: non_argument_as_local, non_volatile_as_local) the originals write back
+# only r1, r3-r10, f1-f13 and v0-v13 (r0, r2, r11, r12, f0, the non-volatiles and v32-v63 are locals of each generated
+# function); every native here writes exactly what its processed original writes back, except the C runtime's three
+# (memset, memcpy, the word copy), which leave the scratch registers r4-r10 as banjo-nx's do (the guard skips those).
+#
+# First five: 2026-10-30, from the PC profile (out/pc_runs/renut4). The rest: 2026-10-30 evening, from the Ryujinx
+# (ARM) profile of the package rc1 (out/emu_runs/emu10_profile), ARM samples in brackets.
+
+82759C98   # 4x4 matrix copy (PC rank 1; ARM 141)
+827598C0 exact=r8,r9,r10,v0,v1,v2,v3,v4,v5,v6,v7,v8,v9,v10,v11,v12,v13   # 4x4 matrix multiply in place (ARM 81)
+82759780 exact=r8,r9,r10,v0,v1,v2,v3,v4,v5,v6,v7,v8,v9,v10,v11,v12,v13   # 4x4 matrix multiply, three operands
+82759D20 exact=f13   # translation matrix
+827E7A40   # C runtime memset (banjo-nx's native: the same instructions)
+827E6F50 exact=r3   # C runtime memcpy (banjo-nx's native: the same contract) [ARM 1,371: the second-hottest guest function]
+8266AF60 exact=r3,r8,r9,r10   # string hash, Jenkins' one-at-a-time [ARM 187]
+8271FAD0 exact=r10,f12,f13   # 4-float parameter set with change detection [ARM 157]
+827E73A8   # C runtime word copy [ARM 33; inlined into the copies of the vector memcpy sub_824BFE50, ARM 1,230]
+827595D0 exact=f13   # identity matrix [ARM 27]
+82759A00 exact=r3,f12,f13   # matrix comparison within a tolerance (PC hot)
+# 2026-10-31: seven more, the user's request "hand optimise the top 7 functions of your choice": the hottest pure-data leaves of the rc3 console profile (docs/katamari-notes.md, "Seven more natives").
+827596B0   # 4x4 matrix product, three operands
+8270FE40   # four vectors, a scale and a flag into an object
+82316A78 exact=r3   # sphere test against a box (job threads, 1.3 % of the console's guest samples)
+8275A828   # N vectors turned by a 3x3 matrix
+8275AA88   # N points by a 4x4 matrix with the divide by w (job threads, 1.1 %)
+8276E3D8   # integration step of N bodies (positions, rotations normalised)
+824E97F0 exact=f1   # sine (range reduction and polynomial)
+# 2026-11-01 (rc10), the user's request "optimise these two sub_82277E70 and sub_822683D0 by hand": docs/katamari-notes.md, "rc10".
+82277E70 exact=r1,r3,r4,r5,r6,r8,r9,r10,f11,f12,f13,v0,v1,v2,v3,v4,v5,v6,v7,v8,v9,v10,v11,v12,v13   # objects' world transform: the matrix chain in registers, the next object prefetched (checks itself: no guard can repeat it)
+82265C08 exact=r3,r8,r9,r10,v0,v1,v2,v3,v4,v5,v6,v7,v8,v9,v10,v11,v12,v13   # visibility manager's box test (sub_822683D0's hot loop): no stack round trip per corner, the next object prefetched
+8223A970 exact=r1,r3,r4,r8,r9,r10,f13,v0,v1,v2,v3,v4,v5,v6,v7,v8,v9,v10,v11,v12,v13   # translate then multiply: copy, translation and product in registers
+# >>> katamari SDK natives (ported from PGR4 by tools/port_natives.py; do not edit inside)
+# 108 natives. id=S<address>: the wrapper of sdk/katamari_sdk_natives.h (kill switch RENUT_KATAMARI_SDK_NATIVES).
+827E81A0 id=S827E81A0   # [sdk 0 C runtime] C runtime strncpy (n bytes written, zero padded)  [ported from PGR4 828D8D40 by tools/port_natives.py]
+827E7C80 id=S827E7C80 exact=r3   # [sdk 0 C runtime] C runtime strncmp  [ported from PGR4 828DAF00 by tools/port_natives.py]
+827E7C40 id=S827E7C40 exact=r3,r6   # [sdk 0 C runtime] C runtime strchr (r6 = last byte)  [ported from PGR4 828DAF50 by tools/port_natives.py]
+827ECAB8 id=S827ECAB8 exact=r3   # [sdk 0 C runtime] C runtime strstr  [ported from PGR4 828DAF90 by tools/port_natives.py]
+827ECB40 id=S827ECB40 exact=r3   # [sdk 0 C runtime] C runtime strrchr (last occurrence)  [ported from PGR4 828DB010 by tools/port_natives.py]
+827ED660 id=S827ED660 exact=r3   # [sdk 0 C runtime] C runtime _stricmp  [ported from PGR4 828DB550 by tools/port_natives.py]
+827EEDA8 id=S827EEDA8 exact=r3   # [sdk 0 C runtime] C runtime strcspn (256-bit set in the 32 bytes below r1)  [ported from PGR4 828DBA58 by tools/port_natives.py]
+827E9C40 id=S827E9C40 exact=r3,r10   # [sdk 0 C runtime] C runtime wcslen  [ported from PGR4 828DBF18 by tools/port_natives.py]
+827EA348 id=S827EA348 exact=r3   # [sdk 0 C runtime] C runtime tolower (A-Z + 32)  [ported from PGR4 828DCCC8 by tools/port_natives.py]
+827E8568 id=S827E8568   # [sdk 0 C runtime] C runtime strncat  [ported from PGR4 828E0C88 by tools/port_natives.py]
+827EC2E8 id=S827EC2E8 exact=r3   # [sdk 0 C runtime] C runtime toupper (a-z - 32)  [ported from PGR4 828E0CD8 by tools/port_natives.py]
+827EA7A8 id=S827EA7A8 exact=r3   # [sdk 0 C runtime] C runtime _strnicmp  [ported from PGR4 828E17E8 by tools/port_natives.py]
+827EB198 id=S827EB198 exact=r3   # [sdk 0 C runtime] control word translation: flag word to x87-style control word bits (low two bits to 0x300/0x200/0x100, 0x08 +1, 0x20 +2, 0x40 +4, 0x10 +8, 0x80 +16, |  [ported from PGR4 828E1A00 by tools/port_natives.py]
+827EF240 id=S827EF240 exact=r3   # [sdk 0 C runtime] _itoa core: C runtime _itoa/_ultoa core  [ported from PGR4 828E3BC8 by tools/port_natives.py]
+827E8200 id=S827E8200   # [sdk 0 C runtime] C runtime wcsncpy (UTF-16)  [ported from PGR4 828E47F0 by tools/port_natives.py]
+827F4698 id=S827F4698 exact=r3   # [sdk 0 C runtime] C runtime frexp exponent (hi halfword - 1022)  [ported from PGR4 828E59B0 by tools/port_natives.py]
+827F46E8 id=S827F46E8 exact=r3,r9,r10   # [sdk 0 C runtime] float classifier: 1 +inf, 2 -inf, 3 quiet NaN, 4 signalling NaN, else 0  [ported from PGR4 828E5A00 by tools/port_natives.py]
+827F4F00 id=S827F4F00 exact=r3   # [sdk 0 C runtime] status word to code: exception-flag word to status code  [ported from PGR4 828E6218 by tools/port_natives.py]
+827FA7A0 id=S827FA7A0 exact=r3   # [sdk 0 C runtime] C runtime mbtowc of the C locale (one byte to one 16-bit character)  [ported from PGR4 828F4E30 by tools/port_natives.py]
+8254B660 id=S8254B660 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (float, any channels): interleaved input x ramping gain to planar float rows 1024 bytes apart, updates position/gain/o  [ported from PGR4 82929420 by tools/port_natives.py]
+8254B778 id=S8254B778 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (float, 1 channel(s)): interleaved input x ramping gain to planar float rows 1024 bytes apart, updates position/gain/o  [ported from PGR4 82929538 by tools/port_natives.py]
+8254B888 id=S8254B888 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (float, 2 channel(s)): interleaved input x ramping gain to planar float rows 1024 bytes apart, updates position/gain/o  [ported from PGR4 82929648 by tools/port_natives.py]
+8254BAE0 id=S8254BAE0 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (float, 6 channel(s)): interleaved input x ramping gain to planar float rows 1024 bytes apart, updates position/gain/o  [ported from PGR4 829298A0 by tools/port_natives.py]
+82535348 id=S82535348 exact=r3   # [sdk 4 XAudio glue] GetField8: *out = this+8  [ported from PGR4 8290E350 by tools/port_natives.py]
+82535330 id=S82535330 exact=r3   # [sdk 4 XAudio glue] descriptor fill (kind 6, value 3750)  [ported from PGR4 8290E2C0 by tools/port_natives.py]
+82539188 id=S82539188 exact=r3   # [sdk 4 XAudio glue] descriptor fill (kind 6, value 0)  [ported from PGR4 82912180 by tools/port_natives.py]
+82538E08 id=S82538E08 exact=r3   # [sdk 4 XAudio glue] descriptor fill (kind 2)  [ported from PGR4 82911DB0 by tools/port_natives.py]
+82536F78 id=S82536F78 exact=r3   # [sdk 4 XAudio glue] state size 0x4BAB0  [ported from PGR4 8290FF90 by tools/port_natives.py]
+82538E88 id=S82538E88 exact=r3   # [sdk 4 XAudio glue] *out = 28  [ported from PGR4 82911E38 by tools/port_natives.py]
+828104A8 id=S828104A8 exact=r3   # [sdk 4 XAudio glue] returns E_NOTIMPL  [ported from PGR4 82911DC8 by tools/port_natives.py]
+825391A0 id=S825391A0 exact=r3   # [sdk 4 XAudio glue] GetWord12  [ported from PGR4 82912198 by tools/port_natives.py]
+825391B0 id=S825391B0 exact=r3   # [sdk 4 XAudio glue] GetByte26  [ported from PGR4 829121A8 by tools/port_natives.py]
+8253A270 id=S8253A270 exact=r3   # [sdk 4 XAudio glue] GetByte156  [ported from PGR4 82913258 by tools/port_natives.py]
+825391C0 id=S825391C0 exact=r3   # [sdk 4 XAudio glue] SetByte26  [ported from PGR4 829121B8 by tools/port_natives.py]
+82540888 id=S82540888 exact=r1   # [sdk 4 XAudio glue] *out = this  [ported from PGR4 829121E0 by tools/port_natives.py]
+8253A3D8 id=S8253A3D8 exact=r3   # [sdk 4 XAudio glue] GetFloat96  [ported from PGR4 829133C0 by tools/port_natives.py]
+8253A488 id=S8253A488 exact=r3   # [sdk 4 XAudio glue] GetFloat100  [ported from PGR4 82913470 by tools/port_natives.py]
+8253A3E8 id=S8253A3E8 exact=r3   # [sdk 4 XAudio glue] SetFloat96  [ported from PGR4 829133D0 by tools/port_natives.py]
+8253A498 id=S8253A498 exact=r3   # [sdk 4 XAudio glue] SetFloat100  [ported from PGR4 82913480 by tools/port_natives.py]
+8253AFB8 id=S8253AFB8 exact=r1   # [sdk 4 XAudio glue] SetWord100  [ported from PGR4 82915FD0 by tools/port_natives.py]
+82530D40 id=S82530D40 exact=r1   # [sdk 4 XAudio glue] interface pointer from an object pointer  [ported from PGR4 82915570 by tools/port_natives.py]
+82532C28 id=S82532C28 exact=r3   # [sdk 4 XAudio glue] GetFormat: three words from this+20  [ported from PGR4 82915400 by tools/port_natives.py]
+82532C50 id=S82532C50 exact=r3   # [sdk 4 XAudio glue] GetFormat from an interface pointer (this - 8)  [ported from PGR4 82915428 by tools/port_natives.py]
+82539E68 id=S82539E68 exact=r3   # [sdk 4 XAudio glue] size 12 * max(byte, byte) + 28  [ported from PGR4 82912E58 by tools/port_natives.py]
+8252E728 id=S8252E728 exact=r3   # [sdk 4 XAudio glue] list node byte distance from its anchor  [ported from PGR4 82913490 by tools/port_natives.py]
+8253ACE0 id=S8253ACE0 exact=r1   # [sdk 4 XAudio glue] delay line preload 2048 groups  [ported from PGR4 82915CF8 by tools/port_natives.py]
+8253AD48 id=S8253AD48 exact=r1   # [sdk 4 XAudio glue] delay line preload 64 groups  [ported from PGR4 82915D60 by tools/port_natives.py]
+8253ADB0 id=S8253ADB0 exact=r1   # [sdk 4 XAudio glue] delay line preload 16 groups  [ported from PGR4 82915DC8 by tools/port_natives.py]
+8253AE18 id=S8253AE18 exact=r1   # [sdk 4 XAudio glue] delay line preload 256 groups  [ported from PGR4 82915E30 by tools/port_natives.py]
+8253AE80 id=S8253AE80 exact=r1   # [sdk 4 XAudio glue] delay line preload 32 groups  [ported from PGR4 82915E98 by tools/port_natives.py]
+8253AEE8 id=S8253AEE8 exact=r1   # [sdk 4 XAudio glue] delay line preload 128 groups  [ported from PGR4 82915F00 by tools/port_natives.py]
+8253AF50 id=S8253AF50 exact=r1   # [sdk 4 XAudio glue] delay line preload 512 groups  [ported from PGR4 82915F68 by tools/port_natives.py]
+8252FE10 id=S8252FE10 exact=r3   # [sdk 4 XAudio glue] flag bit 18  [ported from PGR4 829146D8 by tools/port_natives.py]
+8252FF58 id=S8252FF58 exact=r3   # [sdk 4 XAudio glue] descriptor test: both bits 20/21 set?  [ported from PGR4 82914840 by tools/port_natives.py]
+8252FFA8 id=S8252FFA8 exact=r3   # [sdk 4 XAudio glue] descriptor test: bits 20/21 clear?  [ported from PGR4 82914890 by tools/port_natives.py]
+82530430 id=S82530430 exact=r3   # [sdk 4 XAudio glue] descriptor field >> 26 (+8)  [ported from PGR4 82914D30 by tools/port_natives.py]
+825304E0 id=S825304E0 exact=r3   # [sdk 4 XAudio glue] descriptor byte  [ported from PGR4 82914E18 by tools/port_natives.py]
+82530520 id=S82530520 exact=r3   # [sdk 4 XAudio glue] entry word +76  [ported from PGR4 82914E58 by tools/port_natives.py]
+825305B0 id=S825305B0 exact=r1   # [sdk 4 XAudio glue] SetFields of an entry  [ported from PGR4 82914F00 by tools/port_natives.py]
+825305E8 id=S825305E8 exact=r3   # [sdk 4 XAudio glue] position to count  [ported from PGR4 82914F38 by tools/port_natives.py]
+82532ED8 id=S82532ED8 exact=r3   # [sdk 4 XAudio glue] frame size 36 + 4 * (32 + channels * frames)  [ported from PGR4 829156C8 by tools/port_natives.py]
+82530228 id=S82530228 exact=r3   # [sdk 4 XAudio glue] GetWritePosition  [ported from PGR4 82914B28 by tools/port_natives.py]
+825302D0 id=S825302D0 exact=r3   # [sdk 4 XAudio glue] Advance the read position  [ported from PGR4 82914BD0 by tools/port_natives.py]
+825308C8 id=S825308C8 exact=r3   # [sdk 4 XAudio glue] kick every context (register 0x7FEA1A40 area, MMIO stores)  [ported from PGR4 82915028 by tools/port_natives.py]
+82530078 id=S82530078 inexact exact=r3   # [sdk 4 XAudio glue] [faster native of 2026-12-16] Write into the ring (positions, block halfword, byte count)  [ported from PGR4 82914978 by tools/port_natives.py]
+823D0130 id=S823D0130 exact=r1,r3,r4 calls=823D0130   # [sdk 4 XAudio glue] delete object: vtable[0](this, 1) if this (+indirect calls)  [ported from PGR4 8290E330 by tools/port_natives.py]
+82532BE8 id=S82532BE8 exact=r1,r3 calls=82532BE8   # [sdk 4 XAudio glue] vtable[1] of the object (this - 8) (+indirect calls)  [ported from PGR4 829153E0 by tools/port_natives.py]
+825391D0 id=S825391D0 exact=r1,r3,r5 calls=825391D0   # [sdk 4 XAudio glue] tail through vtable slot 14 with r5 = 0 (+indirect calls)  [ported from PGR4 829121C8 by tools/port_natives.py]
+825390F0 id=S825390F0 exact=r1,r3,r4 calls=825390F0   # [sdk 4 XAudio glue] SetProperty by kinds (1,3) (0,2) (2,3) tail through slots 10 / 8 / 12 (+indirect calls)  [ported from PGR4 829120A0 by tools/port_natives.py]
+825407D0 id=S825407D0 exact=r3   # [sdk 4 XAudio glue] GetWord168: *out = the word at this+168; returns 0.  [ported from PGR4 82919150 by tools/port_natives.py]
+8253EB60 id=S8253EB60 exact=r3   # [sdk 4 XAudio glue] state size = 120 * (byte at +68) + 88 * (byte at +12) + 312 stored through r4; returns 0.  [ported from PGR4 82919C50 by tools/port_natives.py]
+82540F68 id=S82540F68 exact=r3   # [sdk 4 XAudio glue] state size = 120 * (byte at +68) + 276 stored through r4; returns 0.  [ported from PGR4 8291C068 by tools/port_natives.py]
+82540780 id=S82540780 exact=r3   # [sdk 4 XAudio glue] GetByte172: *(u8*)out = the byte at this+172; returns 0.  [ported from PGR4 8291B868 by tools/port_natives.py]
+82540790 id=S82540790 exact=r3   # [sdk 4 XAudio glue] GetFloat112 / GetFloat116: the single at this+112 / +116 copied to *out (lfs then stfs: a signalling NaN is quieted); returns 0.  [ported from PGR4 8291B878 by tools/port_natives.py]
+825407A0 id=S825407A0 exact=r3   # [sdk 4 XAudio glue] GetFloat116  [ported from PGR4 8291B8D0 by tools/port_natives.py]
+825407B0 id=S825407B0 exact=r3   # [sdk 4 XAudio glue] *out = (halfword at this+108) * (word at this+120) (a 32-bit product); returns 0.  [ported from PGR4 8291B8E0 by tools/port_natives.py]
+82538800 id=S82538800 exact=r1   # [sdk 4 XAudio glue] *out = this - 4 (the interface pointer to its object); r3 is not touched.  [ported from PGR4 8291B950 by tools/port_natives.py]
+8252E220 id=S8252E220 exact=r1   # [sdk 4 XAudio glue] Barrier(this, r4 = an 8-byte flag array): nothing when the word this+304 is 0; else the byte r4[thread index (byte at r13+268)] = 1; the six words thi  [ported from PGR4 8291CA48 by tools/port_natives.py]
+8253DC80 id=S8253DC80 exact=r3   # [sdk 4 XAudio glue] SeekBlock(r3 = table base, r4 = its size, r5 = block index): walks the 2 KB-block chain from the block at base + (index << 11) ((low byte + 1) blocks  [ported from PGR4 82918CA0 by tools/port_natives.py]
+825044A8 id=S825044A8 exact=r3   # [sdk 4 XAudio glue] AddRef(this): the count at +4 is incremented; the stored word wraps, the returned register does not.  [ported from PGR4 8291E2B0 by tools/port_natives.py]
+82530D58 id=S82530D58 exact=r1,r3,r4 calls=82530D58   # [sdk 4 XAudio glue] dispatch through a two-part table of 8-byte entries {fn0, fn1}: r4 = pointer to a key byte, key < 128 selects entry [this+12] + 8 * key (the count is  [ported from PGR4 8291E2C8 by tools/port_natives.py]
+82530DE0 id=S82530DE0 exact=r1,r3,r4,r5 calls=82530DE0   # [sdk 4 XAudio glue] dispatch through a two-part table of 8-byte entries {fn0, fn1}: r4 = pointer to a key byte, key < 128 selects entry [this+12] + 8 * key (the count is  [ported from PGR4 8291E350 by tools/port_natives.py]
+82532C08 id=S82532C08 exact=r1,r3 calls=82532C08   # [sdk 4 XAudio glue] from an interface pointer to its object (this - 8; null stays null) and a tail call of the object's vtable slot 2 / 5 / 6. A null this makes the origi  [ported from PGR4 8291E250 by tools/port_natives.py]
+82530CA8 id=S82530CA8 exact=r1,r3 calls=82530CA8   # [sdk 4 XAudio glue] from an interface pointer to its object (this - 8; null stays null) and a tail call of the object's vtable slot 2 / 5 / 6. A null this makes the origi  [ported from PGR4 8291E270 by tools/port_natives.py]
+82530CC8 id=S82530CC8 exact=r1,r3 calls=82530CC8   # [sdk 4 XAudio glue] from an interface pointer to its object (this - 8; null stays null) and a tail call of the object's vtable slot 2 / 5 / 6. A null this makes the origi  [ported from PGR4 8291E290 by tools/port_natives.py]
+82531070 id=S82531070 exact=r3   # [sdk 4 XAudio glue] for the byte list {count at r4[0]; bytes at *(r4+4)}: each byte minus 128 indexes the 8-byte entry array at this+20 (count at this+16); an entry whose  [ported from PGR4 8291E5E0 by tools/port_natives.py]
+825310E8 id=S825310E8 exact=r3   # [sdk 4 XAudio glue] size of a format description: p = *this; 8 * max over its n records (n = byte at p[0], 12-byte records at p[4]) of (the record's first byte + 1); 0 fo  [ported from PGR4 8291E658 by tools/port_natives.py]
+82531388 id=S82531388 exact=r1   # [sdk 4 XAudio glue] fills a 8-byte format record at r4 from the description r3: out[0] = 0, out[1] = (description byte 0 == 4: the sum of the bytes at 12 + 8 * i, i < cou  [ported from PGR4 8291E8F8 by tools/port_natives.py]
+82531A08 id=S82531A08 exact=r3   # [sdk 4 XAudio glue] GetWord48 / GetByte12: *out = this[48] (word) / this[12] (byte); returns 0.  [ported from PGR4 8291EF08 by tools/port_natives.py]
+82531A18 id=S82531A18 exact=r3   # [sdk 4 XAudio glue] GetWord48 / GetByte12: *out = this[48] (word) / this[12] (byte); returns 0.  [ported from PGR4 8291EF18 by tools/port_natives.py]
+82531A28 id=S82531A28 exact=r3   # [sdk 4 XAudio glue] *out = the two words at this+52, this+56 (the second read after the first store); returns 0.  [ported from PGR4 8291EF28 by tools/port_natives.py]
+82837140 id=S82837140 exact=r3   # [sdk 4 XAudio glue] returns E_FAIL.  [ported from PGR4 8291EF48 by tools/port_natives.py]
+82532548 id=S82532548 exact=r1   # [sdk 4 XAudio glue] describes a source in the 32-byte format record at r4 (eight zero words first, then fields of the description r3: byte 1, 48000 at +4, words 12 / 20 /  [ported from PGR4 8291F8C0 by tools/port_natives.py]
+82532750 id=S82532750 exact=r3   # [sdk 4 XAudio glue] GetByte61: *out = this[61]; returns 0.  [ported from PGR4 8291FAC8 by tools/port_natives.py]
+82541A28 id=S82541A28 exact=r1   # [sdk 4 XAudio glue] initialises two empty circular lists: this = {this, this, 0}, and the list head at this+12 = {this+12, this+12, 0 at +20} (word 8 and word 20 cleared)  [ported from PGR4 82920158 by tools/port_natives.py]
+825336A8 id=S825336A8 exact=r1   # [sdk 4 XAudio glue] advances the cursor at this+16 by r4 rounded up to a multiple of 4.  [ported from PGR4 82930CA0 by tools/port_natives.py]
+82533820 id=S82533820 exact=r3   # [sdk 4 XAudio glue] this[16] - this[20] (a size: the cursor minus the base).  [ported from PGR4 82930E18 by tools/port_natives.py]
+825345D8 id=S825345D8 exact=r1   # [sdk 4 XAudio glue] this+52 (two words) = *r4 (two words).  [ported from PGR4 82931BD0 by tools/port_natives.py]
+825348C8 id=S825348C8 exact=r3   # [sdk 4 XAudio glue] GetByte5 / SetByte5 of the 8-byte slot [byte r4] of the table at this+36 (count byte at this+60): an index at or above the count is E_INVALIDARG; else  [ported from PGR4 82931EC0 by tools/port_natives.py]
+82534900 id=S82534900 exact=r3   # [sdk 4 XAudio glue] GetByte5 / SetByte5 of the 8-byte slot [byte r4] of the table at this+36 (count byte at this+60): an index at or above the count is E_INVALIDARG; else  [ported from PGR4 82931EF8 by tools/port_natives.py]
+82534838 id=S82534838 exact=r1,r3 calls=82534838   # [sdk 4 XAudio glue] forwards to the object in slot [byte r4] of the table at this+36 (8-byte slots, the object pointer first; count byte at this+60): an index at or above  [ported from PGR4 82931E30 by tools/port_natives.py]
+82534880 id=S82534880 exact=r1,r3 calls=82534880   # [sdk 4 XAudio glue] forwards to the object in slot [byte r4] of the table at this+36 (8-byte slots, the object pointer first; count byte at this+60): an index at or above  [ported from PGR4 82931E78 by tools/port_natives.py]
+825312D0 id=S825312D0 inexact exact=r1,r3 calls=825310E8,__imp__sub_825310E8   # [sdk 4 XAudio glue] *out(r4) = 24 + sub_825310E8(this) (the format size); returns 0.  [ported from PGR4 8291E840 by tools/port_natives.py]
+82541968 id=S82541968 inexact exact=r1 calls=82541968   # [sdk 4 XAudio glue] the entries array: r4 & 0xFF entries of 120 bytes allocated by r5 (vtable slot 5) into this+24; each entry's node at entry + this[20] is appended to t  [ported from PGR4 82920098 by tools/port_natives.py]
+824C9000 id=S824C9000   # [sdk 5 Direct3D-side] ChunkCopyAligned: 128-byte chunk copier, aligned source, stvlx stores, dcbt / dcbf hints  [ported from PGR4 826B2310 by tools/port_natives.py]
+824C97F0 id=S824C97F0 inexact   # [sdk 5 Direct3D-side] ChunkCopyAlignedZ: 128-byte chunk copier, aligned source, with dcbzl of the destination lines ahead of the stores  [ported from PGR4 826B2B00 by tools/port_natives.py]
+824C9B80 id=S824C9B80 inexact   # [sdk 5 Direct3D-side] ChunkCopyAnySrcZ: 128-byte chunk copier, any source alignment, with dcbzl of the destination lines ahead of the stores  [ported from PGR4 826B2E90 by tools/port_natives.py]
+824CA0A0 id=S824CA0A0   # [sdk 5 Direct3D-side] SetLastError: stores r3 as the thread's last error: if the word at 336(r13) is zero, stw r3,352(*(r13+256)) (66 callers through the thunk 826B....)  [ported from PGR4 826B33B0 by tools/port_natives.py]
+# <<< katamari SDK natives

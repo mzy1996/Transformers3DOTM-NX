@@ -1,0 +1,421 @@
+# Prefetch rules (tools/prefetch_ahead.py), found by tools/prefetch_tune.py on a trace of this game.
+822773A4 list 1500 1508 1738 1632 1676 304f 368f 256f 1788f 208f    # : without it +3.98 % of the cycles
+82265D50 lines 1856 1920 1952 2146    # : without it +1.60 % of the cycles
+827987E4 array 24 40    # : without it +1.54 % of the cycles
+82268BFC lines 3390f 3400f 1936f 1904f    # : without it +0.91 % of the cycles
+82247424 lines 7070 7088f 5632f 6980f 7020f 6928f    # : without it +0.90 % of the cycles
+82656F44 array 8 0 68    # sub_8265A358 lwz r11,12(r31): without it +0.81 % of the cycles
+8227A298 lines 456 396    # : without it +0.64 % of the cycles
+8227A298 ahead 1840f    # : without it +0.55 % of the cycles
+82277300 ahead 64    # : without it +0.47 % of the cycles
+8227A2E8 ahead 512f    # : without it +0.33 % of the cycles
+82288400 ahead 512f    # : without it +0.32 % of the cycles
+82790F38 array 20 28    # : without it +0.32 % of the cycles
+82268734 lines 780    # : without it +0.17 % of the cycles
+827A5C34 ahead 256    # sub_827A5B00 lwz r10,24(r4): without it +0.14 % of the cycles
+8278B2D0 ahead 192    # : without it +0.13 % of the cycles
+827A5B38 array 4 8    # : without it +0.12 % of the cycles
+82790F38 via 12 28 12    # : without it +0.11 % of the cycles
+82659D34 array 4 0 16    # : without it +0.10 % of the cycles
+82656F44 via 4 12 28f 36f    # sub_8265A358 lwz r11,12(r31): without it +0.10 % of the cycles
+8278B2F4 ahead 64    # sub_8278B2B8 lwz r10,0(r30): without it +0.09 % of the cycles
+827815B4 ahead 256    # sub_82781560 lwz r11,8(r3): without it +0.08 % of the cycles
+827382EC array 8 36    # : without it +0.08 % of the cycles
+822203D4 lines 272 464 512    # : without it +0.08 % of the cycles
+827A5C28 lines 12 96    # sub_827A5B00 lwz r4,0(r31): without it +0.08 % of the cycles
+8224724C lines 772    # : without it +0.07 % of the cycles
+827A5C34 ahead 128    # sub_827A5B00 lwz r10,24(r4): without it +0.07 % of the cycles
+827A5B38 ahead 256    # : without it +0.07 % of the cycles
+827A5B44 ahead 256    # sub_827A5B00 lhz r10,8(r30): without it +0.06 % of the cycles
+827A5B1C ahead 64    # sub_827A5B00 lwz r11,8(r22): without it +0.06 % of the cycles
+8221F644 ahead -64    # : without it +0.06 % of the cycles
+82659D38 ahead 64    # : without it +0.06 % of the cycles
+827A5B1C ahead -64    # sub_827A5B00 lwz r11,8(r22): without it +0.06 % of the cycles
+82656F4C ahead 128    # : without it +0.06 % of the cycles
+82268738 ahead 384f    # : without it +0.05 % of the cycles
+8276E7FC ahead 256    # : without it +0.05 % of the cycles
+82721EBC ahead -64    # sub_82721E88 lwz r11,96(r23): without it +0.05 % of the cycles
+8277F874 array 8 12    # : without it +0.04 % of the cycles
+82286440 lines 4f 64f 224f    # sub_82286440 lwz r11,1784(r3): without it +0.04 % of the cycles
+827205BC lines 68    # : without it +0.04 % of the cycles
+8271F418 ahead 192    # sub_8271F358 lhz r9,-2(r11): without it +0.04 % of the cycles
+8278B2F4 ahead 256    # sub_8278B2B8 lwz r10,0(r30): without it +0.04 % of the cycles
+8221F55C array 4 24    # : without it +0.03 % of the cycles
+827382F0 ahead 64    # sub_82738260 lwz r27,20(r29): without it +0.03 % of the cycles
+827797F4 array 64 8    # : without it +0.03 % of the cycles
+822746B0 lines 100f 0f 32f    # sub_82274698 lwz r31,1788(r30): without it +0.02 % of the cycles
+8271F384 ahead 256    # sub_8271F358 lwz r30,8(r29): without it +0.02 % of the cycles
+827A5B44 ahead 128    # sub_827A5B00 lhz r10,8(r30): without it +0.01 % of the cycles
+827A5C34 trail    # sub_827A5B00 lwz r10,24(r4)
+827A5B44 trail    # sub_827A5B00 lhz r10,8(r30)
+82268718 trail    # sub_822683D0 lbzx r11,r10,r8
+826A1408 trail    # sub_826A13D8 lwarx r10,0,r11
+82277330 trail    # sub_822772C0 lwz r11,1560(r31)
+827A5B1C trail    # sub_827A5B00 lwz r11,8(r22)
+8271F384 trail    # sub_8271F358 lwz r30,8(r29)
+822472A8 trail    # sub_822470D0 lwzx r10,r29,r26
+8271F418 trail    # sub_8271F358 lhz r9,-2(r11)
+8279F214 trail    # sub_8279F0B0 lwz r4,0(r31)
+8221F644 trail    # sub_8221F640 lwz r11,92(r3)
+827A5C28 trail    # sub_827A5B00 lwz r4,0(r31)
+82539BBC trail    # sub_82539A88 lfs f13,8(r31)
+824D42F4 trail    # sub_824D42A0 lvlx v0,0,r11
+8278B2F4 trail    # sub_8278B2B8 lwz r10,0(r30)
+8221F834 trail    # sub_8221F640 stvlx v13,0,r11
+8279F1F0 trail    # sub_8279F0B0 lwz r31,16(r11)
+8279F220 trail    # sub_8279F0B0 lwz r10,24(r4)
+82721EBC trail    # sub_82721E88 lwz r11,96(r23)
+82659D38 trail    # sub_82659D00 lbz r11,12(r3)
+8221F670 trail    # sub_8221F640 lvrx v12,r6,r31
+82746D90 trail    # sub_82746D50 lbz r11,16(r11)
+822203EC trail    # sub_82220388 lwz r11,0(r28)
+8277980C trail    # sub_827797C8 lwz r11,0(r3)
+82703594 trail    # sub_82703578 lwz r11,16(r4)
+827A5C04 trail    # sub_827A5B00 lwz r31,16(r11)
+8271C69C trail    # sub_8271C5E8 lwz r11,0(r29)
+8279109C trail    # sub_82791030 lwz r4,0(r11)
+827A5B14 trail    # sub_827A5B00 lwz r22,32(r23)
+82659D18 trail    # sub_82659D00 lwz r11,8(r11)
+827984B8 trail    # sub_82798360 lwz r31,0(r11)
+8279108C trail    # sub_82791030 lwz r10,8(r11)
+82730E50 trail    # sub_82730E20 lwzx r11,r11,r27
+82266178 trail    # sub_82266060 lbz r11,1737(r3)
+827984A0 trail    # sub_82798360 lwz r10,8(r11)
+82266208 trail    # sub_82266060 lbz r11,1737(r3)
+82497E84 trail    # sub_82497E30 lwz r10,0(r30)
+8221066C trail    # sub_82210630 lwz r11,4(r30)
+82497E58 trail    # sub_82497E30 lwz r30,20(r9)
+8271C760 trail    # sub_8271C738 lwz r11,8(r31)
+82497E48 trail    # sub_82497E30 lwz r8,0(r31)
+8265B110 trail    # sub_8265B0F0 lwz r11,0(r29)
+82286444 trail    # sub_82286440 lbz r11,333(r11)
+8271F380 trail    # sub_8271F358 lwz r29,108(r3)
+82229110 trail    # sub_822290E8 lwz r4,0(r10)
+822EA130 trail    # sub_822EA100 lbz r11,424(r31)
+8271AF54 trail    # sub_8271AF48 lwz r28,8(r3)
+822746BC trail    # sub_82274698 lbz r11,149(r31)
+82229108 trail    # sub_822290E8 lwz r10,0(r30)
+8252EB28 trail    # sub_8252E9F8 lwz r11,0(r30)
+827B21B4 trail    # sub_827B2128 lwz r11,8(r11)
+82295FD8 trail    # sub_82295EC8 lwz r3,0(r31)
+8226537C trail    # sub_822652E8 lfs f0,1404(r9)
+824ABFA0 trail    # sub_824ABF90 lhz r9,0(r10)
+8278A888 trail    # sub_8278A7C8 lfs f0,28(r5)
+82276400 trail    # sub_822763B0 lwz r8,132(r9)
+8276E7FC trail    # sub_8276E7C8 lbz r11,92(r11)
+8253005C trail    # sub_82530000 lhz r9,82(r11)
+82265F04 trail    # sub_82265E90 lbz r11,1737(r3)
+825315EC trail    # sub_825315D0 lbz r10,144(r31)
+8253F3B4 trail    # sub_8253EB88 lwz r11,120(r29)
+82672E60 trail    # sub_82672E50 lbz r11,28(r30)
+827815B4 trail    # sub_82781560 lwz r11,8(r3)
+8271AF70 trail    # sub_8271AF48 lwz r29,0(r31)
+82288A90 trail    # sub_822889D8 lwzx r11,r11,r10
+826713D8 trail    # sub_826713C8 lwz r11,0(r3)
+824AC054 trail    # sub_824AC010 lwz r11,0(r3)
+8275A0D0 trail    # sub_8275A098 lfs f11,0(r31)
+8221F7A4 trail    # sub_8221F640 lwz r11,12(r3)
+8279AF1C trail    # sub_8279AE78 lwz r10,24(r30)
+8265B058 trail    # sub_8265B038 lwz r11,0(r29)
+8277F7E0 trail    # sub_8277F678 lwz r11,12(r23)
+827A5D7C trail    # sub_827A5D58 lbz r11,36(r19)
+82746D84 trail    # sub_82746D50 lwz r11,20(r29)
+827874E4 trail    # sub_82787480 lwz r11,12(r29)
+827A6C58 trail    # sub_827A6B68 lwzx r11,r11,r29
+822763E0 trail    # sub_822763B0 lwz r10,136(r10)
+8221EB70 trail    # sub_8221EB48 lwz r11,12(r31)
+8279F268 trail    # sub_8279F0B0 lwz r4,0(r31)
+8279842C trail    # sub_82798360 lwz r10,0(r11)
+827905B8 trail    # sub_827904D8 lwz r29,8(r3)
+82797770 trail    # sub_827974B0 lwzx r10,r7,r10
+82274BCC trail    # sub_82274BA8 lbz r10,149(r31)
+82732678 trail    # sub_82732600 lwz r10,4(r28)
+82797774 trail    # sub_827974B0 lwz r9,20(r10)
+82534BB4 trail    # sub_82534AB0 lwz r11,24(r11)
+8249C7A4 trail    # sub_8249C780 lbz r9,12(r10)
+8271F524 trail    # sub_8271F470 lwz r11,0(r30)
+82287AC4 trail    # sub_82287A98 lfs f0,28(r31)
+8277F8A0 trail    # sub_8277F678 lwz r11,16(r30)
+827B108C trail    # sub_827B1068 lwz r27,8(r11)
+8270360C trail    # sub_82703578 lbz r11,68(r4)
+82797ECC trail    # sub_827974B0 lbz r10,124(r11)
+827974E4 trail    # sub_827974B0 lwz r31,8(r3)
+8277F878 trail    # sub_8277F678 lwz r11,12(r30)
+82798450 trail    # sub_82798360 lwz r25,12(r11)
+8227494C trail    # sub_82274928 lbz r11,149(r31)
+827797F4 trail    # sub_827797C8 lwz r3,16(r31)
+82798428 trail    # sub_82798360 lwz r11,16(r11)
+8253FC88 trail    # sub_8253FC20 lwz r3,184(r31)
+8279844C trail    # sub_82798360 lwz r11,0(r11)
+822663D0 trail    # sub_822663B0 lvx128 v0,r0,r10
+822106C0 trail    # sub_82210630 lwz r11,0(r3)
+82276528 trail    # sub_822764F0 lbz r10,2(r31)
+82274CE0 trail    # sub_82274CA8 lfs f0,0(r29)
+822C72B0 trail    # sub_822C7238 lwzx r9,r10,r30
+8221F83C trail    # sub_8221F640 stvrx v13,0,r10
+82534BB0 trail    # sub_82534AB0 lwz r11,0(r3)
+822215F0 trail    # sub_822215D0 lhz r11,172(r31)
+8221F84C trail    # sub_8221F640 stvrx v0,0,r8
+827B21B0 trail    # sub_827B2128 lwz r11,52(r31)
+827811BC trail    # sub_82781130 lwz r31,24(r11)
+82689268 trail    # sub_82689240 lwz r11,20(r8)
+827808F4 trail    # sub_827808D8 lfs f0,4(r31)
+822C730C trail    # sub_822C7238 lfsx f0,r10,r31
+827B1088 trail    # sub_827B1068 lwz r11,24(r28)
+827B1114 trail    # sub_827B1068 lwz r10,8(r11)
+8241EF18 trail    # sub_8241EEB8 lbz r11,27(r31)
+8221F788 trail    # sub_8221F640 lvlx v8,r4,r10
+827815B0 trail    # sub_82781560 lwzx r3,r11,r10
+824ABF90 trail    # sub_824ABF90 lwz r10,4(r3)
+822663C4 trail    # sub_822663B0 lbz r6,1080(r10)
+8226BD9C trail    # sub_8226BCF8 lwz r22,136(r11)
+827A6750 trail    # sub_827A6740 lwz r11,96(r4)
+822647A0 trail    # sub_822646E0 lwz r10,1560(r9)
+8279F148 trail    # sub_8279F0B0 lwzx r31,r11,r9
+82280A40 trail    # sub_822809F8 lbz r11,100(r31)
+82790FD4 trail    # sub_82790ED8 lwz r11,0(r3)
+8252EA64 trail    # sub_8252E9F8 lwz r11,36(r28)
+822E9C74 trail    # sub_822E9C58 lfs f0,40(r4)
+82282E70 trail    # sub_82282D10 lbzx r11,r11,r9
+82790FC0 trail    # sub_82790ED8 lwz r11,0(r3)
+822244DC trail    # sub_822244C8 lwz r31,28(r11)
+82790FAC trail    # sub_82790ED8 lwz r11,0(r3)
+82536830 trail    # sub_82536828 lwz r7,16(r3)
+8228614C trail    # sub_82285DF8 lbzx r11,r11,r9
+8221F760 trail    # sub_8221F640 lvlx v5,0,r4
+8253EDEC trail    # sub_8253EB88 lbz r11,116(r27)
+82780704 trail    # sub_82780578 lbz r11,168(r31)
+8275BF88 trail    # sub_8275BF88 lfs f0,0(r5)
+8279EB6C trail    # sub_8279EB28 lwz r29,20(r11)
+82288AA8 trail    # sub_822889D8 lfs f12,1408(r31)
+822244E0 trail    # sub_822244C8 lwz r11,12(r31)
+8279EB5C trail    # sub_8279EB28 lwzx r10,r10,r9
+8222417C trail    # sub_82224158 lwz r11,0(r3)
+824C0084 trail    # sub_824BFE50 dcbzl r4,r30
+8253FD60 trail    # sub_8253FC20 lbz r11,56(r31)
+827A6BF4 trail    # sub_827A6B68 lwz r10,20(r28)
+8279EA30 trail    # sub_8279E9D8 lwzx r31,r11,r10
+82787674 trail    # sub_82787658 lwz r29,8(r11)
+82798C1C trail    # sub_82798C08 lbz r10,128(r11)
+8222416C trail    # sub_82224158 lbz r11,157(r31)
+82798CAC trail    # sub_82798C08 lwz r30,20(r11)
+8241EF5C trail    # sub_8241EEB8 lwz r11,0(r3)
+82405D14 trail    # sub_82405C40 lfs f13,0(r6)
+8279EA38 trail    # sub_8279E9D8 lwz r11,0(r31)
+8252EB30 trail    # sub_8252E9F8 lwz r11,68(r11)
+82656F18 trail    # sub_82656DF8 lwz r10,8(r11)
+827A6BF8 trail    # sub_827A6B68 lwz r29,8(r11)
+8221F874 trail    # sub_8221F640 stvrx v11,0,r11
+8249CB74 trail    # sub_8249C960 lwz r11,0(r11)
+826D0F5C trail    # sub_826CFE18 lwz r11,0(r9)
+8279EBA4 trail    # sub_8279EB28 lwz r30,20(r11)
+82491B60 trail    # sub_82491B48 lfs f0,0(r5)
+8279E9F0 trail    # sub_8279E9D8 lwz r11,8(r31)
+8279EBB4 trail    # sub_8279EB28 lwz r11,0(r30)
+8277BC90 trail    # sub_8277BC70 lwz r10,576(r31)
+827A40E4 trail    # sub_827A3710 lwz r30,16(r11)
+827904FC trail    # sub_827904D8 lwz r11,8(r27)
+824AA830 trail    # sub_824AA830 lhz r11,4(r3)
+8252EA88 trail    # sub_8252E9F8 lwz r10,0(r11)
+827905A8 trail    # sub_827904D8 lwz r3,16(r20)
+82798398 trail    # sub_82798360 lwz r10,0(r11)
+8226BDE8 trail    # sub_8226BCF8 lfs f0,0(r11)
+824ACF24 trail    # sub_824ACEF8 lwz r4,0(r10)
+8279EA68 trail    # sub_8279E9D8 lwzx r11,r11,r9
+827771BC trail    # sub_827771B8 lwz r10,8(r11)
+8226BDCC trail    # sub_8226BCF8 lwz r11,192(r22)
+82790F98 trail    # sub_82790ED8 lwz r11,0(r3)
+8226BB08 trail    # sub_8226BAC0 lwz r11,1560(r31)
+82262024 trail    # sub_82261F88 lbz r9,1482(r11)
+82277360 trail    # sub_822772C0 lwz r30,668(r30)
+8279AFF4 trail    # sub_8279AFA8 lwz r10,24(r4)
+8221C1B4 trail    # sub_8221BF20 lvx128 v9,r9,r29
+82246CC0 trail    # sub_82246A98 lfs f0,-8(r29)
+8253E304 trail    # sub_8253E240 lwz r9,80(r10)
+82790F84 trail    # sub_82790ED8 lwz r11,0(r3)
+82536118 trail    # sub_82536110 lwz r11,0(r3)
+824ACF1C trail    # sub_824ACEF8 lwz r10,12(r31)
+822800D0 trail    # sub_82280080 lbz r10,40(r10)
+8227A2C4 trail    # sub_8227A280 lwz r11,1560(r31)
+8277F808 trail    # sub_8277F678 lwz r11,16(r23)
+824B9A54 trail    # sub_824B9970 lhz r5,0(r25)
+824AE834 trail    # sub_824AE808 lwz r30,0(r10)
+827B21F0 trail    # sub_827B2128 lwz r11,0(r3)
+82262BE4 trail    # sub_82262BC0 lfs f0,1420(r30)
+82276454 trail    # sub_822763B0 lwz r11,144(r11)
+8279EB54 trail    # sub_8279EB28 lwz r9,68(r11)
+822241F4 trail    # sub_822241D8 lwz r11,0(r3)
+82224004 trail    # sub_82223F58 lwz r11,0(r3)
+82266818 trail    # sub_82266760 lfsx f0,r6,r3
+82221138 trail    # sub_82221138 lhz r11,130(r3)
+824AE564 trail    # sub_824AE530 lwz r11,216(r27)
+827771A0 trail    # sub_827770F0 ld r3,-8(r11)
+824AE8B8 trail    # sub_824AE808 lwz r11,0(r3)
+82491BD8 trail    # sub_82491B48 lfs f0,60(r5)
+8271C690 trail    # sub_8271C5E8 lwz r29,12(r30)
+8249F3D4 trail    # sub_8249F398 lwz r9,8(r9)
+82790F20 trail    # sub_82790ED8 lwz r11,8(r11)
+827A38F4 trail    # sub_827A3710 lwz r11,12(r3)
+822105C4 trail    # sub_822105A8 lwz r11,0(r31)
+82536128 trail    # sub_82536110 lwz r7,36(r3)
+8277BAD0 trail    # sub_8277BA98 lwz r11,160(r31)
+822106C4 trail    # sub_82210630 lwz r11,4(r11)
+824AA878 trail    # sub_824AA830 lhz r9,0(r10)
+8226BD88 trail    # sub_8226BCF8 lwz r11,1560(r24)
+827A3758 trail    # sub_827A3710 lwz r30,8(r11)
+8279AFE8 trail    # sub_8279AFA8 lwz r4,0(r31)
+82405CA0 trail    # sub_82405C40 lbzx r31,r11,r9
+8227799C trail    # sub_82277968 lbz r11,19(r30)
+8279ABA0 trail    # sub_8279AB60 ld r8,0(r9)
+8278A9DC trail    # sub_8278A910 lfs f0,28(r28)
+82287ADC trail    # sub_82287A98 lbz r11,11(r31)
+82492C6C trail    # sub_82492B98 lwz r26,0(r29)
+82536998 trail    # sub_82536990 lwz r7,24(r3)
+82287C64 trail    # sub_82287C28 lfs f13,28(r31)
+8253593C trail    # sub_82535930 lwz r8,12(r3)
+825388C8 trail    # sub_82538818 lwz r11,4(r11)
+8253FE1C trail    # sub_8253FC20 lbz r11,292(r31)
+8253FC4C trail    # sub_8253FC20 lwz r11,4(r24)
+824B95C8 trail    # sub_824B9570 lfs f0,48(r4)
+8241EF60 trail    # sub_8241EEB8 lwz r11,8(r11)
+8279AB98 trail    # sub_8279AB60 lwz r9,16(r11)
+82246CEC trail    # sub_82246A98 lfs f0,28(r29)
+8279AFC4 trail    # sub_8279AFA8 lwz r31,16(r11)
+822AA448 trail    # sub_822AA3E8 lwz r11,12(r11)
+827811B8 trail    # sub_82781130 lwz r11,12(r3)
+82530028 trail    # sub_82530000 lwz r10,36(r11)
+82284334 trail    # sub_82284300 lfs f0,160(r31)
+827A40E8 trail    # sub_827A3710 lwz r11,12(r30)
+82538688 trail    # sub_82538628 lbz r11,188(r30)
+827382FC trail    # sub_82738260 lwz r31,12(r29)
+822471D8 trail    # sub_822470D0 lhz r11,1568(r31)
+822687E8 trail    # sub_822683D0 lwzx r29,r10,r27
+82537BE4 trail    # sub_82536F90 lfsx f9,r19,r30
+82537DEC trail    # sub_82536F90 lfsx f13,r18,r28
+8264EDF4 trail    # sub_8264ED48 lwz r11,0(r28)
+82738320 trail    # sub_82738260 lwz r3,48(r29)
+8278B2D0 trail    # sub_8278B2B8 lwz r30,12(r27)
+825362C8 trail    # sub_825361E0 lfsx f12,r30,r11
+82536250 trail    # sub_825361E0 lfsx f12,r7,r11
+824D42FC trail    # sub_824D42A0 lvlx v11,r11,r5
+82731B60 trail    # sub_82731B48 lwz r11,68(r31)
+82738310 trail    # sub_82738260 lwz r11,8(r23)
+82536684 trail    # sub_82536548 lfsx f12,r30,r9
+8253678C trail    # sub_825366B8 lfsx f12,r7,r9
+8252ECD0 trail    # sub_8252EC98 lwz r3,24(r11)
+82722900 trail    # sub_827228D0 lwz r11,16(r31)
+827228E4 trail    # sub_827228D0 lwz r11,12(r31)
+825414AC trail    # sub_825410A0 lbz r10,117(r11)
+82541240 trail    # sub_825410A0 lbz r11,172(r26)
+824C8FB8 trail    # sub_824C8F40 lvx v9,r9,r11
+8253EDC8 trail    # sub_8253EB88 lwz r11,0(r27)
+8221F4B4 trail    # sub_8221F498 lwz r11,96(r31)
+825366C0 trail    # sub_825366B8 lwz r7,16(r3)
+82535FE4 trail    # sub_82535FE0 lfs f9,20(r3)
+82532C68 trail    # sub_82532C50 lwz r9,0(r10)
+824C0144 trail    # sub_824BFE50 lvx128 v13,r0,r31
+8252E490 trail    # sub_8252E420 lwz r11,0(r28)
+82746650 trail    # sub_82746568 lfs f0,0(r10)
+82538534 trail    # sub_82536F90 lvx128 v13,r0,r11
+82534190 trail    # sub_82534150 lwz r11,0(r10)
+824BABC0 trail    # sub_824BAAE0 lfs f0,128(r4)
+824BAB90 trail    # sub_824BAAE0 lfs f0,96(r4)
+824BABA8 trail    # sub_824BAAE0 lfs f0,112(r4)
+824BAB58 trail    # sub_824BAAE0 lfs f0,64(r4)
+82532DD4 trail    # sub_82532D98 lwz r7,16(r31)
+8253165C trail    # sub_825315D0 lwz r11,44(r11)
+827ED668 trail    # sub_827ED660 lbzu r6,1(r4)
+8264D4E4 trail    # sub_8264D4A0 lwz r11,112(r11)
+82547638 trail    # sub_82547500 lvlx v12,0,r9
+8271F328 trail    # sub_8271F2D8 lbz r11,44(r3)
+82682FF4 trail    # sub_82682F68 lwz r11,0(r3)
+82682FF0 trail    # sub_82682F68 lwzx r3,r30,r11
+82682FF8 trail    # sub_82682F68 lwz r11,128(r11)
+8271F41C trail    # sub_8271F358 lbz r7,7(r11)
+826981E0 trail    # sub_826981A8 lwz r11,80(r11)
+824C8F84 trail    # sub_824C8F40 lvx v2,r6,r4
+822647C0 trail    # sub_822646E0 lhz r6,1456(r9)
+824BAC20 trail    # sub_824BAAE0 lfs f0,176(r4)
+82670888 trail    # sub_82670808 lwz r11,4(r11)
+824B983C trail    # sub_824B97F0 lwz r11,0(r27)
+82746EB4 trail    # sub_82746D50 lwz r10,20(r8)
+8279EB68 trail    # sub_8279EB28 lwzx r11,r10,r11
+82746ECC trail    # sub_82746D50 lwz r7,0(r10)
+824BAB38 trail    # sub_824BAAE0 lfs f0,48(r4)
+824BAB18 trail    # sub_824BAAE0 lfs f0,32(r4)
+82738674 trail    # sub_82738260 lwz r11,16(r11)
+824B6E70 trail    # sub_824B6D48 lfs f0,48(r31)
+824B6E5C trail    # sub_824B6D48 lfs f0,44(r31)
+8278A800 trail    # sub_8278A7C8 lwz r11,0(r3)
+8271C6A8 trail    # sub_8271C5E8 lwz r11,84(r11)
+82491BA0 trail    # sub_82491B48 lfs f0,32(r5)
+8279849C trail    # sub_82798360 lwzx r11,r11,r24
+826D1498 trail    # sub_826CFE18 lwz r10,0(r11)
+82746EBC trail    # sub_82746D50 lwz r9,8(r10)
+82224E50 trail    # sub_82224E18 lwarx r10,0,r11
+8226BCDC trail    # sub_8226BAC0 lwz r31,1588(r31)
+8222958C trail    # sub_82229570 lwz r30,0(r11)
+82537368 trail    # sub_82536F90 lwz r11,80(r1)
+82224E2C trail    # sub_82224E18 lwz r10,0(r11)
+82538938 trail    # sub_82538818 ld r7,88(r1)
+82492C50 trail    # sub_82492B98 lwz r11,0(r30)
+82798C5C trail    # sub_82798C08 lwz r11,88(r11)
+82280154 trail    # sub_82280138 lbz r11,28(r31)
+82730E4C trail    # sub_82730E20 lwz r11,16(r25)
+8268925C trail    # sub_82689240 lwzx r8,r11,r10
+82656E44 trail    # sub_82656DF8 lwz r9,32(r31)
+82790F88 trail    # sub_82790ED8 lwz r11,104(r11)
+827B21F4 trail    # sub_827B2128 lwz r11,100(r11)
+824BFFD0 trail    # sub_824BFE50 dcbzl r11,r10
+8221C5BC trail    # sub_8221BF20 lvx128 v10,r0,r9
+8221C400 trail    # sub_8221BF20 lvx128 v31,r0,r9
+8221C5CC trail    # sub_8221BF20 lvx128 v9,r9,r29
+8221C5D8 trail    # sub_8221BF20 lvx128 v8,r9,r6
+824C8FA8 trail    # sub_824C8F40 lvx v7,r7,r11
+826713FC trail    # sub_826713C8 lwz r3,56(r3)
+
+# T14 (the redesign table, 2026-12-17/18; tools/prefetch_ahead.py kind `run`, rex/runahead.h): the run-ahead helper's rules, an array
+# element loaded by an induction variable, its entries 2 + 12 (memory_runahead_skip_add) and on ahead read as guest pointers and the
+# lines at the offsets behind them asked for into the L2 by a helper thread on core 3. Only in a build with CMake RENUT_RUNAHEAD (OFF):
+# without it these lines make no code. 39 of agent G's 64: the 25 whose entries were pointers in under 10 % of their peeks on the
+# console (55 % of the peeks for 0.4 % of the lines) left out; the helper drops such a rule by itself too (memory_runahead_auto_drop).
+# Console (A/B 660 with the posts, 2026-12-18): main thread -2.61 %; the helper 3.4 % of core 3.
+822279A8 run 4 8 2 1 24
+82239CD0 run 4 8 2 1 16 764
+82262018 run 4 8 2 1 1490
+822623D8 run 4 8 2 1 1584
+8226263C run 4 8 2 1 1436
+82262644 run 4 8 2 1 1436
+822627A0 run 4 8 2 1 1468
+82265374 run 4 8 2 1 1420
+82265F20 run 4 8 2 1 1560 1753
+822660BC run 4 8 2 1 1560 1753
+82266194 run 4 8 2 1 1560 1753
+82266224 run 4 8 2 1 1560 1753
+8226BF3C run 16 8 2 1 16
+8226BF98 run 16 8 2 1 16
+8226BFEC run 16 8 2 1 16
+8226C040 run 16 8 2 1 16
+822E9D2C run 4 8 2 1 132 437
+822E9D30 run 4 8 2 1 132 437
+822EAA34 run 4 8 2 1 136 172 437
+822EAAE4 run 4 8 2 1 136 172 437
+824216F8 run 4 8 2 1 16
+8249F3D0 run 4 8 2 1 24
+8249FA8C run 4 8 2 1 20
+824AE020 run 4 8 2 1 24
+824AE228 run 4 8 2 1 16
+824AE8B0 run 4 8 2 1 16
+82659E34 run 4 8 2 1 16
+826CAAE4 run 4 8 2 1 12
+8271D4F8 run 4 8 2 1 28
+8271F370 run 4 8 2 1 36
+82746D78 run 4 8 2 1 16
+82779588 run 4 8 2 1 24
+8277C070 run 4 8 2 1 16
+8277F6F0 run 4 8 2 1 28
+8277F70C run 4 8 2 1 24
+8278676C run 4 8 2 1 24
+82786890 run 4 8 2 1 24
+82786A5C run 4 8 2 1 24
+82786A70 run 4 8 2 1 24 60

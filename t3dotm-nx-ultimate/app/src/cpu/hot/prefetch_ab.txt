@@ -1,0 +1,13 @@
+# Port 798: groups of the prefetch rules (prefetch_ahead.txt) for the in-run A/B of a RENUT_PREFETCH_AB build: group g is
+# A/B target 629 + g (banjo_renut_ab_targets). "<group 1-10> <address> ...": a rule's guest load. Trail and fan rules are
+# never grouped (the trail judge, port 793, weighs them). Ordered by their prefetches' share of Katamari's main-thread
+# samples on the console (2026-12-15, run S1_S6a: 7.3 % of the thread on prfm).
+1 822773A4 82277300    # sub_822772C0: the ten-line list (2.4 % on its prfm)
+2 82790F38 827987E4    # inlined into sub_82798C08 (1.8 %)
+3 8227A298 8227A2E8    # sub_8227A280 (1.3 %)
+4 82268BFC 82268734 82268738    # sub_822683D0 (0.7 %)
+5 82247424 8224724C    # sub_822470D0 (0.6 %)
+6 827A5C34 827A5B38 827A5C28 827A5B44 827A5B1C    # sub_827A5B00 (0.3 %)
+# every other rule that is no trail or fan
+7 8221F55C 8221F644 822203D4 82265D50 822746B0 82286440 82288400 82656F44 82656F4C 82659D34 82659D38 8271F384
+7 8271F418 827205BC 82721EBC 827382EC 827382F0 8276E7FC 827797F4 8277F874 827815B4 8278B2D0 8278B2F4

@@ -4,7 +4,58 @@ A native Nintendo Switch port of the Xbox360 version of Transformers: Dark of th
 
 [English](README.md) | **中文**
 
-> 本仓库为移植工程的**源码快照**（首次同步时间 2026-11-02，fix42 阶段）。技术路线：`rexglue-sdk` / `XenosRecomp` 静态重编译 + `mesa-switch` 图形后端，经 devkitPro + libnx 构建为 Switch NRO。
+> **主线更新（Build v263 —— `t3dotm-nx-ultimate/`，Deko3D 原生后端 + Switch 全 4 核心优化架构）**：
+> 当前最新正式主线位于 **`t3dotm-nx-ultimate/`**，已迁移至最新 `renut_nx_ultimate_base` SDK 并采用原生 **Deko3D** Xenos GPU 渲染后端，集成了全游戏离线 Xenos Shader 静态提取与 Maxwell 原生 `DKSH` 机器码预编译（**6,513 个 Shader / 26,533 个预编译 DKSH 变体**）、Switch **全 4 核心（`CPU 0–3`，掩码 `0xF`）** UE3 线程隔离调度、原生 ARM64 `av_lzo1x_decode` 流式解压加速以及 Bink 过场动画流畅度修复。
+
+## 主线架构说明（`t3dotm-nx-ultimate/`，Build v263）
+
+### 核心特性与实机已验证修复
+
+1. **Deko3D 硬件级 Xenos EDRAM 与后处理精确还原（`t3dotm-nx-ultimate/sdk/src/x360/deko/`）**：
+   - **32-bpp EDRAM 物理表面别名合并**：将 Xenos `k_2_10_10_10_FLOAT` (`3`) 与 `k_2_10_10_10_FLOAT_AS_16_16_16_16` (`12`)、`2` 与 `10` 归一化为同一渲染目标，完整保留车头水平蓝白 Lens Flare、机舱体积光束、枪口火焰与命中爆炸火球特效。
+   - **`[-32, +32]` 有符号定点 HDR Bloom**：将 `k_16_16_16_16` / `k_16_16` 映射为 `RGBA16_Float` / `RG16_Float` 防止 `> 1.0` 高亮 Bloom 被截断，并以未对齐凑整的精确 `260x148` 宽度创建 1/4 Bloom 解析纹理，消除 6 遍高斯模糊迭代的光晕右下漂移。
+   - **UE3 4xMSAA 半宽 Depth/Stencil 与颜色别名 Fast Clear 重定向**：将 `VS 1E6883FCCDE1F688` 半宽 4xMSAA 快速清屏精确映射至全宽 1xMSAA 目标（彻底解决主菜单 Scaleform GFx 多项同时高亮与 `45A` 延迟光照黑层）。
+   - **`3C2` 后全分辨率 (`1959D000`) / 半分辨率 (`18FF6000`) 真实场景深度同步 + `+16 B` Maxwell 顶点越界保护垫**：彻底消除向阳/高度雾前景黑层，并防止 Tegra X1 硬件对 `8 B` stride `float2` 全屏矩形第 4 顶点 `v3 = (+1, -1)` 越界归零导致的左下-右上对角分割线。
+2. **全游戏离线 Shader 静态提取与 Maxwell DKSH 预编译（`t3dotm-nx-ultimate/wfc/tools/`）**：
+   - `t3dotm_extract_shaders.cpp`：多线程双层 LZO1X 解压扫描全游戏 2,333 个文件（解开 15,243 个外层 `0x9E2A83C1` 流与内层 28 字节 SHA-1 校验 `FCompressedShaderCodeCache` 记录，从 `288,783` 个容器中提取 `6,059` 个唯一 PS 与 `369` 个磁盘模板 VS）。
+   - `build_full_shader_pack.py`：16 进程并行编译生成全量 `t3dotm-shaders.bin`（**6,513 个 Shader**：450 VS + 6,063 PS），Switch 运行时按需延迟文件偏移索引仅占 **~1.5 MB RAM**，配合 `[0..21]` 无冲突双射运行时动态模板 VS 链接器（`wfc/switch/graphics.cpp` `LinkTemplateVertexShader`）。
+   - `t3dotm_dksh_precompile.cpp`：PC 端离线 `SpirvAGlsl` + `uam` 预编译生成 `shadercache_dksh.bin`（**26,533 个原生 Maxwell DKSH 变体**，含全部 450 个 `kTodasLasSalidas (~0u)` VS 零卡顿兜底变体），通过 `CacheDksh::VincularArchivo` 磁盘二分索引仅占 **~0.64 MB RAM**。
+3. **Switch 全 4 核心调度、Bink 过场动画修复与不超频 30 FPS 优化**：
+   - **全 4 核心 UE3 物理核隔离调度**（`four_core_mode = true`, `banjo_forwarder_program_id = "auto"`, `banjo_system_core = 2`）：自动为 Forwarder 部署全 4 核 `main.npdm`，将 **Core 0**（UE3 `GameThread` 主线程独占）、**Core 1**（Deko3D `GPU Commands` 录制上传线程）、**Core 2**（UE3 `RenderingThread` 客机渲染线程）、**Core 3**（Bink 视频解码、异步 `.xxx` LZO 流式解压 `hw_cpu >= 3`、25% 占空比上限 XMA 音频解码与后台 Shader 编译）彻底分离，并在普通 3 核 HBL 环境下自动无缝回退 3 核布局。
+   - **Bink 过场动画丝滑修复**：非 Tiled 线性 `R8_Unorm` Y/U/V 视频平面禁用退避冻结、每帧必检，并跳过中间缓冲直接从客机内存单次 `memcpy` 直传进 GPU 上传环（`texturas.cpp`）。
+   - **原生 ARM64 LZO1X 硬件加速钩子**（`REX_EXTERN(sub_82F79CA8)`）、**多规格 Resolved 纹理常驻池化**（`resueltas_inactivas_`）与 **颜色 Resolved 纹理 Maxwell 硬件无损帧缓冲压缩 (`DkImageFlags_HwCompression`)**。
+
+### 构建命令（Deko3D Switch NRO）
+
+```powershell
+# 1.（首次在 rexglue codegen 生成 t3dotm-nx-ultimate/wfc/generated 后执行）
+python t3dotm-nx-ultimate/wfc/tools/apply_t3dotm_codegen_fixes.py
+python t3dotm-nx-ultimate/wfc/tools/apply_t3dotm_trainer.py
+
+# 2. 配置并编译 Switch NRO（devkitPro + devkitA64 + libnx + deko3d）
+cmake -G Ninja -S t3dotm-nx-ultimate/wfc/switch -B t3dotm-nx-ultimate/out/switch-wfc `
+  -DCMAKE_TOOLCHAIN_FILE=t3dotm-nx-ultimate/wfc/switch/devkitA64-libnx49.cmake `
+  -DREXSDK_DIR=t3dotm-nx-ultimate/sdk `
+  -DDEVKITPRO=C:/devkitPro `
+  -DREXGLUE_SWITCH_DEKO3D=ON `
+  -DT3DOTM_VULKAN_GRAPHICS=OFF `
+  -DT3DOTM_BUILD=263
+ninja -C t3dotm-nx-ultimate/out/switch-wfc t3dotm -j 8
+```
+
+### SD 卡部署目录结构（Deko3D 主线）
+
+```text
+sdmc:/switch/Transformers3DOTM/
+├── T3DOTM.nro               # Switch 主程序（t3dotm-nx-ultimate/out/switch-wfc/t3dotm.nro）
+├── t3dotm-shaders.bin       # 全游戏离线预编译 SPIR-V Shader 包（6,513 个，按需延迟索引）
+├── shadercache_dksh.bin     # 离线预编译 Switch Maxwell 原生 DKSH 缓存（26,533 个变体，磁盘二分索引）
+├── T3DOTM.toml              # 配置文件
+├── game/                    # 原版 Xbox 360 游戏数据（default.xex、TransGame/...）
+└── update/                  # 可选 TU1 升级补丁层（default.xexp、TransGame/...）
+```
+
+---
 
 ## 仓库内容与排除项
 

@@ -116,6 +116,10 @@ guest_memory_large_pages = 2
 # 每帧性能计数导出 CSV（留空 = 关闭）。要精确看帧耗时分布时填一个路径：
 #perf_log_csv = "sdmc:/switch/Transformers3DOTM/perf.csv"
 
+# 手柄面键布局：true = Xbox 360 位置布局（下方 B 键 = 360 的 A；本版默认），
+# false = 按字母（Switch A = 360 的 A）
+#input_xbox_layout = true
+
 
 # ============================================================================
 # 五、改这里没用，但需要知道的键（留作说明，建议不要写进本文件）

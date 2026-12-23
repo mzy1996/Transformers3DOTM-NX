@@ -1,0 +1,14 @@
+# T3DOTM WFC code generation on the updated renut_nx_ultimate_base SDK.
+# The entrypoint is the title-update-merged XEX; overrides.toml is the WFC
+# function-boundary list, copied with the WFC layer.
+
+[project]
+sdk_version = "0.10.0"
+name = "t3dotm"
+
+[entrypoint]
+file_path = "game/default.xex"
+out_directory_path = "wfc/generated"
+includes = [
+  "wfc/overrides.toml",
+]

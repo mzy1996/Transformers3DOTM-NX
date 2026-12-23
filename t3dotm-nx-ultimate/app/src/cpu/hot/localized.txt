@@ -1,0 +1,230 @@
+# katamari-nx: the localized native copies (tools/localize_native.py --list; banjo-nx's method, docs/enhancements.md
+# "Localized copies"). Written 2026-10-30 from the PC sampling profile of title, menus, intro and first gameplay
+# (out/pc_runs/renut4/pc_profile.log, all seven 60-s windows; shares are of every busy sample of every thread).
+# A line is "<address> [options] <what>". The first five carry the hand-written natives (hand.txt): their hooks.
+82759C98 4x4 matrix copy (hand-written native; PC rank 1, 5.2 % of busy samples in gameplay)
+827598C0 4x4 matrix multiply in place (hand-written native; rank 2)
+82759780 4x4 matrix multiply, three operands (hand-written native; rank 11)
+82759D20 translation matrix (hand-written native; rank 20)
+827E7A40 C runtime memset (hand-written native, banjo-nx's)
+827E73A8 C runtime word copy (hand-written native, 2026-10-30 evening)
+8266AF60 string hash (hand-written native, 2026-10-30 evening; ARM 187 samples)
+827596B0 4x4 matrix product, three operands (hand-written native, 2026-10-31)
+82316A78 sphere test against a box (job threads, 1.3 % of the console's guest samples) (hand-written native, 2026-10-31)
+8275A828 N vectors turned by a 3x3 matrix (hand-written native, 2026-10-31)
+8276E3D8 integration step of N bodies (positions, rotations normalised) (hand-written native, 2026-10-31)
+824E97F0 sine (range reduction and polynomial) (hand-written native, 2026-10-31)
+# The top 100 others of the profile (machine-optimised: localized copies, small callees inlined, direct dispatch).
+# Left out (the copy tool refuses them: an atomic compare-and-swap, state shared with other threads): 826A13D8,
+# 82210630, 826E9E38; the next ones of the profile take their places.
+82265C08 Main XThread: PC 1.61 % of busy samples (7949 samples, windows 1-7); rank 3
+827A5B00 Main XThread: PC 1.53 % of busy samples (7557 samples, windows 1-7); rank 4
+82536F90 XThread50B8: PC 1.24 % of busy samples (6120 samples, windows 1-7); rank 5
+82656DF8 XThread4B10: PC 0.93 % of busy samples (4603 samples, windows 1-7); rank 6
+82277E70 Main XThread: PC 0.80 % of busy samples (3931 samples, windows 1-7); rank 7
+822683D0 Main XThread: PC 0.68 % of busy samples (3367 samples, windows 1-7); rank 8
+82738260 XThread4B10: PC 0.66 % of busy samples (3273 samples, windows 1-7); rank 9
+822772C0 Main XThread: PC 0.62 % of busy samples (3070 samples, windows 1-7); rank 10
+824BFE50 Main XThread: PC 0.60 % of busy samples (2968 samples, windows 1-7); rank 12
+82678260 XThread4B10: PC 0.50 % of busy samples (2468 samples, windows 1-7); rank 13
+82672410 XThread4B10: PC 0.46 % of busy samples (2288 samples, windows 1-7); rank 14
+8227A280 Main XThread: PC 0.46 % of busy samples (2275 samples, windows 1-7); rank 15
+8276C9E8 Main XThread: PC 0.44 % of busy samples (2176 samples, windows 1-7); rank 16
+82659D00 XThread4B10: PC 0.43 % of busy samples (2141 samples, windows 1-7); rank 17
+82539960 XThread50B8: PC 0.43 % of busy samples (2097 samples, windows 1-7); rank 18
+8279F0B0 Main XThread: PC 0.38 % of busy samples (1896 samples, windows 1-7); rank 19
+8221F640 Main XThread: PC 0.38 % of busy samples (1865 samples, windows 1-7); rank 21
+827E6F50 Main XThread: PC 0.34 % of busy samples (1671 samples, windows 1-7); rank 23
+827877C0 Main XThread: PC 0.34 % of busy samples (1654 samples, windows 1-7); rank 24
+822652E8 Main XThread: PC 0.33 % of busy samples (1616 samples, windows 1-7); rank 25
+8278B2B8 Main XThread: PC 0.32 % of busy samples (1595 samples, windows 1-7); rank 26
+822470D0 Main XThread: PC 0.31 % of busy samples (1511 samples, windows 1-7); rank 27
+82220388 Main XThread: PC 0.31 % of busy samples (1506 samples, windows 1-7); rank 28
+8223A970 Main XThread: PC 0.30 % of busy samples (1457 samples, windows 1-7); rank 29
+82541A50 XThread50B8: PC 0.29 % of busy samples (1440 samples, windows 1-7); rank 30
+82746D50 XThread4B10: PC 0.29 % of busy samples (1440 samples, windows 1-7); rank 31
+8271FD20 XThread4B10: PC 0.28 % of busy samples (1387 samples, windows 1-7); rank 32
+82746B70 XThread4B10: PC 0.28 % of busy samples (1365 samples, windows 1-7); rank 33
+82689A40 XThread4B10: PC 0.25 % of busy samples (1209 samples, windows 1-7); rank 34
+82787298 Main XThread: PC 0.23 % of busy samples (1139 samples, windows 1-7); rank 35
+8271F358 XThread4B10: PC 0.23 % of busy samples (1137 samples, windows 1-7); rank 36
+822814D0 Main XThread: PC 0.22 % of busy samples (1071 samples, windows 1-7); rank 37
+82539A88 XThread50B8: PC 0.22 % of busy samples (1068 samples, windows 1-7); rank 38
+8271FAD0 XThread4B10: PC 0.20 % of busy samples (978 samples, windows 1-7); rank 39
+824D42A0 XThread4B10: PC 0.20 % of busy samples (974 samples, windows 1-7); rank 40
+822889D8 closure=24000 member=4800 Main XThread: PC 0.15 % of busy samples (739 samples, windows 1-7); rank 41 (game-code idea 27: closure 1 -> 12 members; PGO 1.69 % of the arc activity)
+8274F128 XThread4B10: PC 0.15 % of busy samples (736 samples, windows 1-7); rank 42
+8270FE40 XThread4B10: PC 0.14 % of busy samples (693 samples, windows 1-7); rank 43
+82536478 XThread50B8: PC 0.13 % of busy samples (643 samples, windows 1-7); rank 44
+82536110 XThread50B8: PC 0.12 % of busy samples (593 samples, windows 1-7); rank 45
+826583E8 XThread4B10: PC 0.12 % of busy samples (582 samples, windows 1-7); rank 46
+82536990 XThread50B8: PC 0.10 % of busy samples (512 samples, windows 1-7); rank 47
+8253FC20 XThread50B8: PC 0.10 % of busy samples (471 samples, windows 1-7); rank 48
+82759A00 XThread4B10: PC 0.09 % of busy samples (445 samples, windows 1-7); rank 49
+827E8940 XThread4B10: PC 0.08 % of busy samples (386 samples, windows 1-7); rank 51
+825366B8 XThread50B8: PC 0.08 % of busy samples (381 samples, windows 1-7); rank 52
+8278B190 Main XThread: PC 0.08 % of busy samples (380 samples, windows 1-7); rank 53
+82497C98 Main XThread: PC 0.07 % of busy samples (369 samples, windows 1-7); rank 54
+82536A38 XThread50B8: PC 0.07 % of busy samples (366 samples, windows 1-7); rank 55
+82266060 Main XThread: PC 0.07 % of busy samples (366 samples, windows 1-7); rank 56
+8254B9A8 XThread50B8: PC 0.07 % of busy samples (340 samples, windows 1-7); rank 57
+8266D8A0 XThread6E8C: PC 0.07 % of busy samples (340 samples, windows 1-7); rank 58
+824B9970 Main XThread: PC 0.07 % of busy samples (325 samples, windows 1-7); rank 59
+82535930 XThread50B8: PC 0.06 % of busy samples (279 samples, windows 1-7); rank 60
+8271F9C0 XThread4B10: PC 0.06 % of busy samples (273 samples, windows 1-7); rank 61
+829EB4C0 XThread33AC: PC 0.05 % of busy samples (237 samples, windows 1-7); rank 62
+82535FE0 XThread50B8: PC 0.05 % of busy samples (226 samples, windows 1-7); rank 63
+825471D0 XThread50B8: PC 0.05 % of busy samples (223 samples, windows 1-7); rank 64
+8252E9F8 XThread50B8: PC 0.04 % of busy samples (206 samples, windows 1-7); rank 65
+824BAAE0 Main XThread: PC 0.04 % of busy samples (203 samples, windows 1-7); rank 66
+825361E0 XThread50B8: PC 0.04 % of busy samples (195 samples, windows 1-7); rank 67
+8275AA88 Main XThread: PC 0.04 % of busy samples (194 samples, windows 1-7); rank 68
+82536548 XThread50B8: PC 0.04 % of busy samples (193 samples, windows 1-7); rank 69
+829DBC18 XThread33AC: PC 0.04 % of busy samples (187 samples, windows 1-7); rank 70
+82536828 XThread50B8: PC 0.04 % of busy samples (184 samples, windows 1-7); rank 71
+8275A198 Main XThread: PC 0.04 % of busy samples (184 samples, windows 1-7); rank 72
+8249C780 Main XThread: PC 0.03 % of busy samples (168 samples, windows 1-7); rank 73
+8253EB88 XThread50B8: PC 0.03 % of busy samples (156 samples, windows 1-7); rank 74
+82493C20 XThread4B10: PC 0.03 % of busy samples (129 samples, windows 1-7); rank 75
+8271C5E8 Main XThread: PC 0.02 % of busy samples (121 samples, windows 1-7); rank 76
+827DDEB0 Main XThread: PC 0.02 % of busy samples (118 samples, windows 1-7); rank 77
+82534AB0 XThread50B8: PC 0.02 % of busy samples (109 samples, windows 1-7); rank 79
+829EE070 XThread33AC: PC 0.02 % of busy samples (98 samples, windows 1-7); rank 80
+829F2E10 XThread33AC: PC 0.02 % of busy samples (89 samples, windows 1-7); rank 81
+8275FC38 Main XThread: PC 0.02 % of busy samples (88 samples, windows 1-7); rank 82
+82610428 XThread33AC: PC 0.02 % of busy samples (87 samples, windows 1-7); rank 83
+8226B978 Main XThread: PC 0.02 % of busy samples (85 samples, windows 1-7); rank 84
+82212938 Main XThread: PC 0.02 % of busy samples (83 samples, windows 1-7); rank 85
+827E8D20 XThread4B10: PC 0.02 % of busy samples (80 samples, windows 1-7); rank 86
+82628F00 XThread6AB8: PC 0.02 % of busy samples (75 samples, windows 1-7); rank 87
+82497E30 Main XThread: PC 0.01 % of busy samples (73 samples, windows 1-7); rank 88
+82534150 XThread50B8: PC 0.01 % of busy samples (72 samples, windows 1-7); rank 89
+8272FDD0 XThread4B10: PC 0.01 % of busy samples (68 samples, windows 1-7); rank 90
+827595D0 Main XThread: PC 0.01 % of busy samples (67 samples, windows 1-7); rank 91
+829E05B8 XThread33AC: PC 0.01 % of busy samples (63 samples, windows 1-7); rank 92
+82541CE0 XThread50B8: PC 0.01 % of busy samples (63 samples, windows 1-7); rank 93
+824AC010 Main XThread: PC 0.01 % of busy samples (60 samples, windows 1-7); rank 94
+824B9570 Main XThread: PC 0.01 % of busy samples (57 samples, windows 1-7); rank 95
+829F2ED0 XThread33AC: PC 0.01 % of busy samples (51 samples, windows 1-7); rank 96
+824B97F0 Main XThread: PC 0.01 % of busy samples (49 samples, windows 1-7); rank 97
+8271F470 XThread4B10: PC 0.01 % of busy samples (47 samples, windows 1-7); rank 98
+824ABF90 Main XThread: PC 0.01 % of busy samples (47 samples, windows 1-7); rank 99
+82294B28 Main XThread: PC 0.01 % of busy samples (46 samples, windows 1-7); rank 100
+824AC748 Main XThread: PC 0.01 % of busy samples (45 samples, windows 1-7); rank 101
+824BC2F8 Main XThread: PC 0.01 % of busy samples (45 samples, windows 1-7); rank 102
+824B6D48 Main XThread: PC 0.01 % of busy samples (44 samples, windows 1-7); rank 103
+82627520 XThread33AC: PC 0.01 % of busy samples (41 samples, windows 1-7); rank 104
+829EC658 XThread33AC: PC 0.01 % of busy samples (34 samples, windows 1-7); rank 105
+825410A0 XThread50B8: PC 0.01 % of busy samples (34 samples, windows 1-7); rank 106
+829ECA00 XThread33AC: PC 0.01 % of busy samples (29 samples, windows 1-7); rank 108
+# >>> katamari SDK natives (ported from PGR4 by tools/port_natives.py; do not edit inside)
+# 108 hooks of their own for the SDK library natives of hand.txt (the source game lists them too).
+824C9000 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, Direct3D-side) [ported from PGR4 826B2310 by tools/port_natives.py]
+824C97F0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, Direct3D-side) [ported from PGR4 826B2B00 by tools/port_natives.py]
+824C9B80 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, Direct3D-side) [ported from PGR4 826B2E90 by tools/port_natives.py]
+824CA0A0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, Direct3D-side) [ported from PGR4 826B33B0 by tools/port_natives.py]
+827E81A0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828D8D40 by tools/port_natives.py]
+827E7C80 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828DAF00 by tools/port_natives.py]
+827E7C40 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828DAF50 by tools/port_natives.py]
+827ECAB8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828DAF90 by tools/port_natives.py]
+827ECB40 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828DB010 by tools/port_natives.py]
+827ED660 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828DB550 by tools/port_natives.py]
+827EEDA8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828DBA58 by tools/port_natives.py]
+827E9C40 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828DBF18 by tools/port_natives.py]
+827EA348 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828DCCC8 by tools/port_natives.py]
+827E8568 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828E0C88 by tools/port_natives.py]
+827EC2E8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828E0CD8 by tools/port_natives.py]
+827EA7A8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828E17E8 by tools/port_natives.py]
+827EB198 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828E1A00 by tools/port_natives.py]
+827EF240 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828E3BC8 by tools/port_natives.py]
+827E8200 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828E47F0 by tools/port_natives.py]
+827F4698 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828E59B0 by tools/port_natives.py]
+827F46E8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828E5A00 by tools/port_natives.py]
+827F4F00 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828E6218 by tools/port_natives.py]
+827FA7A0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, C runtime) [ported from PGR4 828F4E30 by tools/port_natives.py]
+82535330 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8290E2C0 by tools/port_natives.py]
+823D0130 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8290E330 by tools/port_natives.py]
+82535348 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8290E350 by tools/port_natives.py]
+82536F78 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8290FF90 by tools/port_natives.py]
+82538E08 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82911DB0 by tools/port_natives.py]
+828104A8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82911DC8 by tools/port_natives.py]
+82538E88 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82911E38 by tools/port_natives.py]
+825390F0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 829120A0 by tools/port_natives.py]
+82539188 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82912180 by tools/port_natives.py]
+825391A0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82912198 by tools/port_natives.py]
+825391B0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 829121A8 by tools/port_natives.py]
+825391C0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 829121B8 by tools/port_natives.py]
+825391D0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 829121C8 by tools/port_natives.py]
+82540888 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 829121E0 by tools/port_natives.py]
+82539E68 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82912E58 by tools/port_natives.py]
+8253A270 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82913258 by tools/port_natives.py]
+8253A3D8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 829133C0 by tools/port_natives.py]
+8253A3E8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 829133D0 by tools/port_natives.py]
+8253A488 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82913470 by tools/port_natives.py]
+8253A498 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82913480 by tools/port_natives.py]
+8252E728 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82913490 by tools/port_natives.py]
+8252FE10 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 829146D8 by tools/port_natives.py]
+8252FF58 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82914840 by tools/port_natives.py]
+8252FFA8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82914890 by tools/port_natives.py]
+82530078 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82914978 by tools/port_natives.py]
+82530228 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82914B28 by tools/port_natives.py]
+825302D0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82914BD0 by tools/port_natives.py]
+82530430 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82914D30 by tools/port_natives.py]
+825304E0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82914E18 by tools/port_natives.py]
+82530520 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82914E58 by tools/port_natives.py]
+825305B0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82914F00 by tools/port_natives.py]
+825305E8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82914F38 by tools/port_natives.py]
+825308C8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82915028 by tools/port_natives.py]
+82532BE8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 829153E0 by tools/port_natives.py]
+82532C28 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82915400 by tools/port_natives.py]
+82532C50 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82915428 by tools/port_natives.py]
+82530D40 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82915570 by tools/port_natives.py]
+82532ED8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 829156C8 by tools/port_natives.py]
+8253ACE0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82915CF8 by tools/port_natives.py]
+8253AD48 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82915D60 by tools/port_natives.py]
+8253ADB0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82915DC8 by tools/port_natives.py]
+8253AE18 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82915E30 by tools/port_natives.py]
+8253AE80 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82915E98 by tools/port_natives.py]
+8253AEE8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82915F00 by tools/port_natives.py]
+8253AF50 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82915F68 by tools/port_natives.py]
+8253AFB8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82915FD0 by tools/port_natives.py]
+8253DC80 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82918CA0 by tools/port_natives.py]
+825407D0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82919150 by tools/port_natives.py]
+8253EB60 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82919C50 by tools/port_natives.py]
+82540780 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291B868 by tools/port_natives.py]
+82540790 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291B878 by tools/port_natives.py]
+825407A0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291B8D0 by tools/port_natives.py]
+825407B0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291B8E0 by tools/port_natives.py]
+82538800 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291B950 by tools/port_natives.py]
+82540F68 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291C068 by tools/port_natives.py]
+8252E220 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291CA48 by tools/port_natives.py]
+82532C08 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291E250 by tools/port_natives.py]
+82530CA8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291E270 by tools/port_natives.py]
+82530CC8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291E290 by tools/port_natives.py]
+825044A8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291E2B0 by tools/port_natives.py]
+82530D58 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291E2C8 by tools/port_natives.py]
+82530DE0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291E350 by tools/port_natives.py]
+82531070 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291E5E0 by tools/port_natives.py]
+825310E8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291E658 by tools/port_natives.py]
+825312D0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291E840 by tools/port_natives.py]
+82531388 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291E8F8 by tools/port_natives.py]
+82531A08 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291EF08 by tools/port_natives.py]
+82531A18 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291EF18 by tools/port_natives.py]
+82531A28 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291EF28 by tools/port_natives.py]
+82837140 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291EF48 by tools/port_natives.py]
+82532548 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291F8C0 by tools/port_natives.py]
+82532750 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 8291FAC8 by tools/port_natives.py]
+82541968 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82920098 by tools/port_natives.py]
+82541A28 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82920158 by tools/port_natives.py]
+8254B660 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio sample loops) [ported from PGR4 82929420 by tools/port_natives.py]
+8254B778 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio sample loops) [ported from PGR4 82929538 by tools/port_natives.py]
+8254B888 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio sample loops) [ported from PGR4 82929648 by tools/port_natives.py]
+8254BAE0 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio sample loops) [ported from PGR4 829298A0 by tools/port_natives.py]
+825336A8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82930CA0 by tools/port_natives.py]
+82533820 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82930E18 by tools/port_natives.py]
+825345D8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82931BD0 by tools/port_natives.py]
+82534838 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82931E30 by tools/port_natives.py]
+82534880 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82931E78 by tools/port_natives.py]
+825348C8 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82931EC0 by tools/port_natives.py]
+82534900 hand-written native in front of its copy (hand.txt: SDK library natives 2026-12-16, XAudio glue) [ported from PGR4 82931EF8 by tools/port_natives.py]
+# <<< katamari SDK natives
