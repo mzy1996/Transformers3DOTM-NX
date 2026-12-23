@@ -561,6 +561,48 @@ class SwitchCommandProcessor final : public gpu::CommandProcessor {
 
   void OnGammaRamp256EntryTableValueWritten() override { display_gamma_dirty_ = true; }
 
+  bool ExecutePacketType3_EVENT_WRITE_ZPD(rex::memory::RingBuffer* reader, uint32_t packet,
+                                          uint32_t count) override {
+    if (!renderer_) {
+      return CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(reader, packet, count);
+    }
+    const uint32_t kQueryFinished = rex::byte_swap(0xFFFFFEEDu);
+    const uint32_t initiator = reader->ReadAndSwap<uint32_t>();
+    WriteRegister(gpu::XE_GPU_REG_VGT_EVENT_INITIATOR, initiator & 0x3Fu);
+
+    const uint32_t sample_count_addr = register_file_->values[gpu::XE_GPU_REG_RB_SAMPLE_COUNT_ADDR] & 0x1FFFFFFFu;
+    auto* sample_counts =
+        memory_->TranslatePhysical<gpu::xenos::xe_gpu_depth_sample_counts*>(sample_count_addr);
+    if (!sample_counts) {
+      return true;
+    }
+    const bool is_end = uint32_t(sample_counts->ZPass_A) == kQueryFinished ||
+                        uint32_t(sample_counts->ZPass_B) == kQueryFinished ||
+                        uint32_t(sample_counts->ZFail_A) == kQueryFinished ||
+                        uint32_t(sample_counts->ZFail_B) == kQueryFinished;
+    if (!is_end) {
+      // XDK D3DQuery_Issue(BEGIN) writes begin counts to base + 32, and D3DQuery_Issue(END) writes end counts (marked
+      // with 0xFFFFFEED) to base + 0, then subtracts (end - begin). Zero the begin block and start counting for base.
+      std::memset(sample_counts, 0, sizeof(*sample_counts));
+      const uint32_t base_addr = sample_count_addr >= 32u ? (sample_count_addr - 32u) : sample_count_addr;
+      last_occlusion_begin_addr_ = sample_count_addr;
+      renderer_->EmpezarOclusion(base_addr);
+      return true;
+    }
+
+    uint32_t base_addr = sample_count_addr;
+    if (last_occlusion_begin_addr_ + 32u == sample_count_addr) {
+      base_addr = last_occlusion_begin_addr_;
+    }
+    uint64_t samples = 0;
+    const bool measured = renderer_->TerminarOclusion(base_addr, samples);
+    const uint32_t value = measured ? (samples > uint64_t(UINT32_MAX) ? UINT32_MAX : uint32_t(samples)) : 1000u;
+    std::memset(sample_counts, 0, sizeof(*sample_counts));
+    sample_counts->ZPass_A = value;
+    sample_counts->Total_A = value;
+    return true;
+  }
+
   void UpdateDisplayGamma(gpu::xenos::TextureFormat format) {
     const bool uses_pwl = format == gpu::xenos::TextureFormat::k_2_10_10_10 ||
                           format == gpu::xenos::TextureFormat::k_2_10_10_10_AS_16_16_16_16;
@@ -777,6 +819,7 @@ class SwitchCommandProcessor final : public gpu::CommandProcessor {
   uint64_t pixel_key_ = 0;
   uint64_t frames_ = 0;
   uint64_t missing_shader_draws_ = 0;
+  uint32_t last_occlusion_begin_addr_ = 0;
   bool display_gamma_dirty_ = false;
   bool display_gamma_active_ = false;
   bool first_swap_ = false;

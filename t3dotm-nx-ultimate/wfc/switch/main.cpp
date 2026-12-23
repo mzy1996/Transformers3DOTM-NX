@@ -40,6 +40,7 @@ extern "C" {
 
 #if defined(__SWITCH__)
 #include <switch.h>
+#include <rex/ui/switch_apm.h>
 #include <rex/ui/switch_imgui_input.h>
 extern "C" unsigned RexSwitchProcessCoreMask(void);
 extern "C" void RexSetGuestThreadCoresAtStart(int main_core, uint32_t others_mask, int others_preferred);
@@ -196,6 +197,12 @@ class T3dotmSwitchApp final : public rex::ReXApp {
 
   void OnPreSetup(rex::RuntimeConfig& config) override {
 #if defined(__SWITCH__)
+    // Request Nintendo's official Horizon handheld 460.8 MHz GPU performance configuration via apm
+    // (not an overclock; standard commercial handheld profile, +50% GPU over the 307.2 MHz idle default).
+    RexSwitchApmRequestGpuMhz(460);
+    RexSwitchApmAllowRam1600(1);
+    RexSwitchApmApply();
+
     // 4-core UE3 layout (with automatic 3-core fallback):
     //   Core 0: UE3 Main GameThread exclusively (UI thread moved off Core 0 via asura_switch_ui_thread_off_core0)
     //   Core 1: Deko3D GPU Commands / PM4 ring thread

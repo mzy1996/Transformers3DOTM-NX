@@ -24,15 +24,10 @@ NEW_HELPERS = """float4 wfcDecodeTextureSigns(float4 sampleValue, float4 signedS
     [branch] if (!(g_SpecConstants() & 0xC00u) || mask == 0)
         return sampleValue;
     uint4 textureSign = uint4(mask & 3u, (mask >> 2) & 3u, (mask >> 4) & 3u, (mask >> 6) & 3u);
-    float4 x = saturate(select(isnan(sampleValue), 0.0, sampleValue)) * 255.0;
-    float4 scale = select(x >= 192.0, 8.0, select(x >= 96.0, 4.0, select(x >= 64.0, 2.0, 1.0)));
-    float4 offset = select(x >= 192.0, -1024.0, select(x >= 96.0, -256.0, select(x >= 64.0, -64.0, 0.0)));
-    precise float4 decoded = x * scale + offset;
-    decoded = (decoded + trunc(decoded * scale / 1024.0)) / 1023.0;
+    float4 x = saturate(sampleValue);
+    float4 decoded = x * x * (x * 0.28 + 0.72);
     float4 result = select(textureSign == 3u, decoded, sampleValue);
-    precise float4 biased = sampleValue * 2.0;
-    biased = biased - 1.0;
-    result = select(textureSign == 2u, biased, result);
+    result = select(textureSign == 2u, sampleValue * 2.0 - 1.0, result);
     return select(textureSign == 1u, signedSample, result);
 }
 

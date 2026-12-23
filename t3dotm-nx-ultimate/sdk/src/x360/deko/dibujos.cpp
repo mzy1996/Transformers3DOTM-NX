@@ -1191,7 +1191,8 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
   if (modo_edram != uint32_t(xenos::EdramMode::kColorDepth) && modo_edram != 5) {
     return Rechazar(1, "modo EDRAM sin color ni profundidad");
   }
-  if (REXCVAR_GET(nfsmw_dk_diag_skip_prepass) && (!p.vs || p.vs->huella != 0x1E6883FCCDE1F688ull)) {
+  if (!oclusion_activa_.valida && REXCVAR_GET(nfsmw_dk_diag_skip_prepass) &&
+      (!p.vs || p.vs->huella != 0x1E6883FCCDE1F688ull)) {
     const uint32_t pitch_prepass = r[gr::XE_GPU_REG_RB_SURFACE_INFO] & 0x3FFF;
     const uint32_t tipo_prepass = r[gr::XE_GPU_REG_VGT_DRAW_INITIATOR] & 0x3F;
     // v231: the 3D5 prepass is a RectangleList (type 8), so v225's type != 8 guard
@@ -3068,6 +3069,9 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
           dkCmdBufDrawIndexed(cmd, primitiva, n_indices, 1, 0, -int32_t(vmin), 0);
         } else {
           dkCmdBufDraw(cmd, primitiva, cuenta, 1, 0, 0);
+        }
+        if (oclusion_activa_.valida && oclusion_activa_.trabajo == trabajo_) {
+          ++oclusion_activa_.dibujos;
         }
       }
       if (probe_3c2 && !probe_skip_small) {

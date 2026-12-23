@@ -120,6 +120,8 @@ REXCVAR_DEFINE_BOOL(nfsmw_dk_geometria_muestreo, true, "NFSMW",
 REXCVAR_DECLARE(bool, nfsmw_dk_diag_skip_prepass);
 REXCVAR_DEFINE_BOOL(t3dotm_debug_probes, false, "NFSMW",
                     "deko3d: enable every-120-frame GPU readback/PPM capture probes and verbose pass diagnostics");
+REXCVAR_DEFINE_BOOL(t3dotm_hardware_occlusion, true, "NFSMW",
+                    "deko3d: asynchronous zero-stall hardware DkCounter_SamplesPassed occlusion culling for UE3");
 
 extern "C" void RexSwitchPerfCount(unsigned id);
 
@@ -319,12 +321,23 @@ RenderDk::RenderDk(deko::ProveedorDeko3d& proveedor, rex::memory::Memory* memori
   config.descriptores_sampler = 1024;
   nucleo_.Crear(proveedor_.dispositivo(), config);
   geometria_.Crear(nucleo_, uint32_t(REXCVAR_GET(nfsmw_dk_geometria_mb)), REXCVAR_GET(nfsmw_dk_geometria_muestreo));
+  // T3DOTM's main 3D scene pass is 1040x592 (not 1280x720): classify >=1040 passes as kGpuEscena.
+  g_ancho_escena.store(1040, std::memory_order_relaxed);
   descriptores_por_liberar_.resize(kRanuras);
   lecturas_.resize(kRanuras);
+  oclusion_ranuras_.resize(kRanuras);
   marcas_.resize(kRanuras);
   lectura_bloque_ = nucleo_.CrearBloqueLectura(kRanuras * kBytesLecturaRanura, "lecturas de vuelta (por ranura)");
   lectura_cpu_ = static_cast<uint8_t*>(dkMemBlockGetCpuAddr(lectura_bloque_));
   lectura_gpu_ = dkMemBlockGetGpuAddr(lectura_bloque_);
+  if (REXCVAR_GET(t3dotm_hardware_occlusion)) {
+    oclusion_bloque_ =
+        nucleo_.CrearBloqueLectura(kRanuras * kBytesOclusionRanura, "consultas de oclusion (por ranura)");
+    if (oclusion_bloque_) {
+      oclusion_cpu_ = static_cast<uint8_t*>(dkMemBlockGetCpuAddr(oclusion_bloque_));
+      oclusion_gpu_ = dkMemBlockGetGpuAddr(oclusion_bloque_);
+    }
+  }
   if (REXCVAR_GET(nfsmw_dk_perfil_gpu_s) > 0) {
     perfil_bloque_ = nucleo_.CrearBloqueLectura(kMarcasPerfil * 32, "perfil de la GPU por dibujo");
     perfil_cpu_ = static_cast<uint8_t*>(dkMemBlockGetCpuAddr(perfil_bloque_));
@@ -410,6 +423,8 @@ void RenderDk::AsegurarTrabajo() {
   libres.clear();
   EscribirLecturas(uint32_t(trabajo_ % kRanuras));
   lecturas_[trabajo_ % kRanuras].trabajo = trabajo_;
+  EscribirOclusion(uint32_t(trabajo_ % kRanuras));
+  oclusion_ranuras_[trabajo_ % kRanuras].trabajo = trabajo_;
   LeerMarcasGpu(uint32_t(trabajo_ % kRanuras));
   dedupe_.NuevoFotograma(trabajo_);  // a new upload ring: the copies of the previous works are not here
   geometria_.NuevoTrabajo(trabajo_);
@@ -1858,6 +1873,118 @@ void RenderDk::EscribirLecturasTerminadas() {
     }
     EscribirLecturas(ranura);
   }
+  EscribirOclusionTerminadas();
+}
+
+void RenderDk::EscribirOclusion(uint32_t ranura) {
+  if (ranura >= oclusion_ranuras_.size()) {
+    return;
+  }
+  OclusionRanura& o = oclusion_ranuras_[ranura];
+  if (o.pendientes.empty() || !oclusion_bloque_ || !oclusion_cpu_) {
+    o.pendientes.clear();
+    o.usados = 0;
+    return;
+  }
+  const uint32_t offset_ranura = ranura * kBytesOclusionRanura;
+  dkMemBlockFlushCpuCache(oclusion_bloque_, offset_ranura, o.usados * 32);
+  const uint32_t kQueryFinished = rex::byte_swap(0xFFFFFEEDu);
+  for (const PendienteOclusion& p : o.pendientes) {
+    const uint8_t* par = oclusion_cpu_ + offset_ranura + p.indice * 32;
+    uint64_t s0 = 0, s1 = 0;
+    std::memcpy(&s0, par, sizeof(s0));
+    std::memcpy(&s1, par + 16, sizeof(s1));
+    const uint64_t muestras = s1 >= s0 ? (s1 - s0) : 0;
+    resultados_oclusion_[p.base] = muestras;
+    ++oclusion_publicadas_;
+    oclusion_muestras_ += muestras;
+    oclusion_max_ = std::max(oclusion_max_, muestras);
+    if (muestras == 0) {
+      ++oclusion_ceros_;
+    }
+    // In-place zero-latency update if the guest has not reused this query slot yet.
+    if (memoria_ && p.base + sizeof(rex::graphics::xenos::xe_gpu_depth_sample_counts) <= kMemoriaFisica) {
+      const auto git = generacion_oclusion_.find(p.base);
+      if (git != generacion_oclusion_.end() && git->second == p.generacion) {
+        auto* sc = memoria_->TranslatePhysical<rex::graphics::xenos::xe_gpu_depth_sample_counts*>(p.base);
+        if (sc && uint32_t(sc->ZPass_A) != kQueryFinished && uint32_t(sc->ZPass_B) != kQueryFinished) {
+          const uint32_t clamped = muestras > uint64_t(UINT32_MAX) ? UINT32_MAX : uint32_t(muestras);
+          sc->Total_A = clamped;
+          sc->ZPass_A = clamped;
+        }
+      }
+    }
+  }
+  o.pendientes.clear();
+  o.usados = 0;
+}
+
+void RenderDk::EscribirOclusionTerminadas() {
+  if (!oclusion_bloque_) {
+    return;
+  }
+  std::array<uint32_t, kRanuras> orden;
+  for (uint32_t ranura = 0; ranura < kRanuras; ++ranura) {
+    orden[ranura] = ranura;
+  }
+  std::sort(orden.begin(), orden.end(),
+            [this](uint32_t a, uint32_t b) { return oclusion_ranuras_[a].trabajo < oclusion_ranuras_[b].trabajo; });
+  for (const uint32_t ranura : orden) {
+    OclusionRanura& o = oclusion_ranuras_[ranura];
+    if (o.pendientes.empty()) {
+      continue;
+    }
+    if ((nucleo_.TrabajoAbierto() && o.trabajo == trabajo_) || !nucleo_.TrabajoTerminado(o.trabajo)) {
+      break;
+    }
+    EscribirOclusion(ranura);
+  }
+}
+
+void RenderDk::EmpezarOclusion(uint32_t base) {
+  oclusion_activa_ = {};
+  if (!oclusion_bloque_ || !REXCVAR_GET(t3dotm_hardware_occlusion)) {
+    return;
+  }
+  EscribirOclusionTerminadas();
+  AsegurarTrabajo();
+  const uint32_t ranura = uint32_t(trabajo_ % kRanuras);
+  OclusionRanura& o = oclusion_ranuras_[ranura];
+  if (o.usados >= kMaxOclusionPorRanura) {
+    ++oclusion_sin_sitio_;
+    return;
+  }
+  const uint32_t idx = o.usados;
+  const DkGpuAddr addr = oclusion_gpu_ + ranura * kBytesOclusionRanura + idx * 32;
+  dkCmdBufReportCounter(nucleo_.comandos(), DkCounter_SamplesPassed, addr);
+  oclusion_activa_ = {true, base, trabajo_, ranura, idx, 0};
+}
+
+bool RenderDk::TerminarOclusion(uint32_t base, uint64_t& muestras) {
+  muestras = 0;
+  if (!oclusion_bloque_ || !REXCVAR_GET(t3dotm_hardware_occlusion)) {
+    oclusion_activa_ = {};
+    return false;
+  }
+  EscribirOclusionTerminadas();
+  const uint32_t gen = ++generacion_oclusion_[base];
+  if (oclusion_activa_.valida && oclusion_activa_.base == base && oclusion_activa_.trabajo == trabajo_ &&
+      nucleo_.TrabajoAbierto() && oclusion_activa_.dibujos > 0) {
+    const uint32_t ranura = oclusion_activa_.ranura;
+    const uint32_t idx = oclusion_activa_.indice;
+    const DkGpuAddr addr = oclusion_gpu_ + ranura * kBytesOclusionRanura + idx * 32 + 16;
+    dkCmdBufReportCounter(nucleo_.comandos(), DkCounter_SamplesPassed, addr);
+    oclusion_ranuras_[ranura].pendientes.push_back({base, gen, idx});
+    ++oclusion_ranuras_[ranura].usados;
+    ++oclusion_tramos_;
+  }
+  oclusion_activa_ = {};
+  const auto it = resultados_oclusion_.find(base);
+  if (it == resultados_oclusion_.end()) {
+    return false;
+  }
+  muestras = it->second;
+  return true;
 }
 
 // ---- Output
@@ -2745,6 +2872,13 @@ void RenderDk::InformePeriodico() {
     }
     X360_INFORME("[deko3d] rechazos por causa (top 5 de {} causas, {} rechazos): {}", causas.size(), rechazados_,
                  texto.empty() ? "ninguno" : texto);
+    if (oclusion_tramos_ || oclusion_publicadas_) {
+      X360_INFORME("[deko3d] oclusion hardware: {} tramos medidos, {} publicadas ({} ocultas=0 muestras, {:.0f}% "
+                   "descartadas), {} en tabla, {} sin sitio",
+                   oclusion_tramos_, oclusion_publicadas_, oclusion_ceros_,
+                   oclusion_publicadas_ ? 100.0 * double(oclusion_ceros_) / double(oclusion_publicadas_) : 0.0,
+                   resultados_oclusion_.size(), oclusion_sin_sitio_);
+    }
   }
   tomar();
 }
@@ -2904,7 +3038,13 @@ void RenderDk::InformeDelPerfil() {
 
 // ---- Statistics for the system's report
 
-void RenderDk::EstadisticasOclusion(uint64_t valores[5]) const { std::fill(valores, valores + 5, 0); }
+void RenderDk::EstadisticasOclusion(uint64_t valores[5]) const {
+  valores[0] = oclusion_tramos_;
+  valores[1] = oclusion_sin_sitio_;
+  valores[2] = oclusion_publicadas_;
+  valores[3] = oclusion_muestras_;
+  valores[4] = oclusion_max_;
+}
 
 EstadisticasDibujos RenderDk::EstadisticasDeDibujos() const {
   EstadisticasDibujos e;

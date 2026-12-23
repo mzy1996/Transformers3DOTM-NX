@@ -294,12 +294,8 @@ class RenderDk final : public DestinosNativos {
   bool Copiar(const RegistrosCopia& registros) override;
   bool Presentar(rex::ui::Presenter* presentador, const TexturaSwap& swap, uint32_t ancho, uint32_t alto) override;
   void RampaGamma(const std::array<std::array<uint16_t, 3>, 256>& rampa) override;
-  void EmpezarOclusion(uint32_t base) override { (void)base; }
-  bool TerminarOclusion(uint32_t base, uint64_t& muestras) override {
-    (void)base;
-    muestras = 0;
-    return false;  // not measured yet: the system answers the game with its "visible" value
-  }
+  void EmpezarOclusion(uint32_t base) override;
+  bool TerminarOclusion(uint32_t base, uint64_t& muestras) override;
   void EstadisticasOclusion(uint64_t valores[5]) const override;
   bool Dibujar(const PeticionDibujo& peticion) override;  // nfsmw_dk_dibujos.cpp
   EstadisticasDibujos EstadisticasDeDibujos() const override;
@@ -471,6 +467,8 @@ class RenderDk final : public DestinosNativos {
   void EscribirLecturas(uint32_t ranura);
   // Those of the submitted works whose fence has passed, without waiting (once per frame).
   void EscribirLecturasTerminadas();
+  void EscribirOclusion(uint32_t ranura);
+  void EscribirOclusionTerminadas();
   // GPU time by category, as the Vulkan path's C2 report: a timestamp each time the category changes (a pass with
   // other targets, a copy, a clear), kMarcasPorRanura at most per work, in the core's report block. `categoria` is
   // one of kGpu* (nfsmw_nativo_peticion.h) or kGpuFin, the end of the work.
@@ -591,6 +589,36 @@ uint64_t escena_resuelta_inyectada_ = 0;
   uint8_t* lectura_cpu_ = nullptr;
   DkGpuAddr lectura_gpu_ = 0;
   uint64_t lecturas_hechas_ = 0, lecturas_escritas_ = 0, lecturas_sin_sitio_ = 0;
+  // Asynchronous zero-stall hardware occlusion queries (DkCounter_SamplesPassed start/end pairs per work slot).
+  static constexpr uint32_t kMaxOclusionPorRanura = 2048;
+  static constexpr uint32_t kBytesOclusionRanura = kMaxOclusionPorRanura * 32;
+  struct PendienteOclusion {
+    uint32_t base = 0;
+    uint32_t generacion = 0;
+    uint32_t indice = 0;
+  };
+  struct OclusionRanura {
+    uint64_t trabajo = 0;
+    uint32_t usados = 0;
+    std::vector<PendienteOclusion> pendientes;
+  };
+  struct OclusionActiva {
+    bool valida = false;
+    uint32_t base = 0;
+    uint64_t trabajo = 0;
+    uint32_t ranura = 0;
+    uint32_t indice = 0;
+    uint32_t dibujos = 0;
+  };
+  std::vector<OclusionRanura> oclusion_ranuras_;
+  DkMemBlock oclusion_bloque_ = nullptr;
+  uint8_t* oclusion_cpu_ = nullptr;
+  DkGpuAddr oclusion_gpu_ = 0;
+  OclusionActiva oclusion_activa_{};
+  std::unordered_map<uint32_t, uint64_t> resultados_oclusion_;
+  std::unordered_map<uint32_t, uint32_t> generacion_oclusion_;
+  uint64_t oclusion_tramos_ = 0, oclusion_sin_sitio_ = 0, oclusion_publicadas_ = 0;
+  uint64_t oclusion_muestras_ = 0, oclusion_max_ = 0, oclusion_ceros_ = 0;
   // GPU time: timestamps at the start and the end of each work's command list (the pre-list's uploads before it are
   // not counted). Totals since start, as TiempoGpu gives them.
   std::vector<std::vector<uint8_t>> marcas_;  // per slot: the category starting at each timestamp
