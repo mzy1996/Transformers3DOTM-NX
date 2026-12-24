@@ -7,10 +7,14 @@
 
 #include <atomic>
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <mutex>
 #include <new>
+#include <thread>
 #include <vector>
 
 extern "C" {
@@ -40,16 +44,254 @@ extern "C" {
 
 #if defined(__SWITCH__)
 #include <switch.h>
-#include <rex/ui/switch_apm.h>
 #include <rex/ui/switch_imgui_input.h>
 extern "C" unsigned RexSwitchProcessCoreMask(void);
 extern "C" void RexSetGuestThreadCoresAtStart(int main_core, uint32_t others_mask, int others_preferred);
 extern "C" bool RexSwitchSetCustomGuestThreadPlacement(int preferred_core, uint32_t core_mask, int priority);
 #endif
 
+REXCVAR_DEFINE_BOOL(t3dotm_auto_clocks, true, "Switch/Clocks",
+                    "Automatically lock Switch CPU/GPU/EMC clocks per mode (Handheld: Docked clocks + 1600 MHz RAM; "
+                    "Docked: 1785 MHz CPU / 921.6 MHz GPU / 1600 MHz RAM)");
+REXCVAR_DEFINE_INT32(t3dotm_handheld_cpu_mhz, 1020, "Switch/Clocks",
+                     "Target CPU clock in MHz in handheld mode (1020 = native docked CPU clock, up to 1785)");
+REXCVAR_DEFINE_INT32(t3dotm_handheld_gpu_mhz, 768, "Switch/Clocks",
+                     "Target GPU clock in MHz in handheld mode (768 = native docked GPU clock)");
+REXCVAR_DEFINE_INT32(t3dotm_handheld_mem_mhz, 1600, "Switch/Clocks",
+                     "Target EMC memory clock in MHz in handheld mode (1600 = full memory bandwidth)");
+REXCVAR_DEFINE_INT32(t3dotm_docked_cpu_mhz, 1785, "Switch/Clocks",
+                     "Target CPU clock in MHz in docked mode (1785 MHz)");
+REXCVAR_DEFINE_INT32(t3dotm_docked_gpu_mhz, 921, "Switch/Clocks",
+                     "Target GPU clock in MHz in docked mode (921 = 921.6 MHz max Tegra X1 GPCPLL)");
+REXCVAR_DEFINE_INT32(t3dotm_docked_mem_mhz, 1600, "Switch/Clocks",
+                     "Target EMC memory clock in MHz in docked mode (1600 MHz)");
+
 extern "C" void t3dotm_log_free_memory(void);
 
 namespace {
+
+#if defined(__SWITCH__)
+class SwitchAutoClockGuard {
+ public:
+  ~SwitchAutoClockGuard() { Stop(); }
+
+  void Start() {
+    if (running_ || !REXCVAR_GET(t3dotm_auto_clocks)) {
+      return;
+    }
+    use_clkrst_ = hosversionAtLeast(8, 0, 0);
+    if (use_clkrst_) {
+      if (R_FAILED(clkrstInitialize())) {
+        REXLOG_WARN("T3DOTM clocks: clkrstInitialize failed; automatic clock control unavailable");
+        return;
+      }
+      const bool ok_cpu = R_SUCCEEDED(clkrstOpenSession(&ses_cpu_, PcvModuleId_CpuBus, 3));
+      const bool ok_gpu = R_SUCCEEDED(clkrstOpenSession(&ses_gpu_, PcvModuleId_GPU, 3));
+      const bool ok_emc = R_SUCCEEDED(clkrstOpenSession(&ses_emc_, PcvModuleId_EMC, 3));
+      if (!ok_cpu || !ok_gpu || !ok_emc) {
+        REXLOG_WARN("T3DOTM clocks: clkrstOpenSession failed (cpu={} gpu={} emc={})", ok_cpu, ok_gpu, ok_emc);
+        if (ok_cpu) clkrstCloseSession(&ses_cpu_);
+        if (ok_gpu) clkrstCloseSession(&ses_gpu_);
+        if (ok_emc) clkrstCloseSession(&ses_emc_);
+        clkrstExit();
+        return;
+      }
+      sessions_open_ = true;
+    } else {
+      if (R_FAILED(pcvInitialize())) {
+        REXLOG_WARN("T3DOTM clocks: pcvInitialize failed; automatic clock control unavailable");
+        return;
+      }
+      sessions_open_ = true;
+    }
+
+    orig_cpu_ = GetHz(0);
+    orig_gpu_ = GetHz(1);
+    orig_emc_ = GetHz(2);
+    REXLOG_INFO("T3DOTM clocks: initial hardware clocks CPU {:.1f} MHz, GPU {:.1f} MHz, MEM {:.1f} MHz (via {})",
+                orig_cpu_ / 1e6, orig_gpu_ / 1e6, orig_emc_ / 1e6, use_clkrst_ ? "clkrst" : "pcv");
+
+    ApplyOnce(true);
+    stop_ = false;
+    running_ = true;
+    worker_ = std::thread([this] { Loop(); });
+  }
+
+  void Stop() {
+    if (running_) {
+      {
+        std::lock_guard<std::mutex> lock(mu_);
+        stop_ = true;
+      }
+      cv_.notify_all();
+      if (worker_.joinable()) {
+        worker_.join();
+      }
+      running_ = false;
+    }
+    if (sessions_open_) {
+      if (orig_cpu_) SetHz(0, orig_cpu_);
+      if (orig_gpu_) SetHz(1, orig_gpu_);
+      if (orig_emc_) SetHz(2, orig_emc_);
+      if (use_clkrst_) {
+        clkrstCloseSession(&ses_cpu_);
+        clkrstCloseSession(&ses_gpu_);
+        clkrstCloseSession(&ses_emc_);
+        clkrstExit();
+      } else {
+        pcvExit();
+      }
+      sessions_open_ = false;
+    }
+  }
+
+ private:
+  static u32 ExactCpuHz(int mhz) {
+    if (mhz <= 0) return 0;
+    switch (mhz) {
+      case 1020: return 1020000000u;
+      case 1122: return 1122000000u;
+      case 1224: return 1224000000u;
+      case 1326: return 1326000000u;
+      case 1428: return 1428000000u;
+      case 1581: return 1581000000u;
+      case 1683: return 1683000000u;
+      case 1785: return 1785000000u;
+      default:   return static_cast<u32>(mhz) * 1000000u;
+    }
+  }
+
+  static u32 ExactGpuHz(int mhz) {
+    if (mhz <= 0) return 0;
+    switch (mhz) {
+      case 307:            return 307200000u;
+      case 384:            return 384000000u;
+      case 460: case 461:  return 460800000u;
+      case 537: case 538:  return 537600000u;
+      case 614:            return 614400000u;
+      case 691:            return 691200000u;
+      case 768:            return 768000000u;
+      case 844: case 845:  return 844800000u;
+      case 921: case 922:  return 921600000u;
+      default:             return static_cast<u32>(mhz) * 1000000u;
+    }
+  }
+
+  static u32 ExactMemHz(int mhz) {
+    if (mhz <= 0) return 0;
+    switch (mhz) {
+      case 1331: return 1331200000u;
+      case 1600: return 1600000000u;
+      default:   return static_cast<u32>(mhz) * 1000000u;
+    }
+  }
+
+  u32 GetHz(int which) {
+    u32 hz = 0;
+    if (use_clkrst_) {
+      ClkrstSession* s = which == 0 ? &ses_cpu_ : (which == 1 ? &ses_gpu_ : &ses_emc_);
+      clkrstGetClockRate(s, &hz);
+    } else {
+      PcvModule m = which == 0 ? PcvModule_CpuBus : (which == 1 ? PcvModule_GPU : PcvModule_EMC);
+      pcvGetClockRate(m, &hz);
+    }
+    return hz;
+  }
+
+  bool SetHz(int which, u32 hz) {
+    if (!hz) return false;
+    if (use_clkrst_) {
+      ClkrstSession* s = which == 0 ? &ses_cpu_ : (which == 1 ? &ses_gpu_ : &ses_emc_);
+      return R_SUCCEEDED(clkrstSetClockRate(s, hz));
+    } else {
+      PcvModule m = which == 0 ? PcvModule_CpuBus : (which == 1 ? PcvModule_GPU : PcvModule_EMC);
+      return R_SUCCEEDED(pcvSetClockRate(m, hz));
+    }
+  }
+
+  static bool NeedsUpdate(u32 current, u32 target) {
+    if (!target) return false;
+    // 1600.0 MHz EMC PLL reads back as 1597.5 MHz on hardware; 15 MHz margin avoids redundant PLL writes.
+    constexpr u32 kMarginHz = 15000000u;
+    return current > target ? (current - target > kMarginHz) : (target - current > kMarginHz);
+  }
+
+  void ApplyOnce(bool force_log) {
+    const AppletOperationMode op_mode = appletGetOperationMode();
+    const bool docked = (op_mode == AppletOperationMode_Console);
+    const int mode_id = docked ? 1 : 0;
+    const bool mode_changed = (mode_id != last_mode_);
+
+    const u32 target_cpu = ExactCpuHz(docked ? REXCVAR_GET(t3dotm_docked_cpu_mhz)
+                                             : REXCVAR_GET(t3dotm_handheld_cpu_mhz));
+    const u32 target_gpu = ExactGpuHz(docked ? REXCVAR_GET(t3dotm_docked_gpu_mhz)
+                                             : REXCVAR_GET(t3dotm_handheld_gpu_mhz));
+    const u32 target_emc = ExactMemHz(docked ? REXCVAR_GET(t3dotm_docked_mem_mhz)
+                                             : REXCVAR_GET(t3dotm_handheld_mem_mhz));
+
+    u32 cur_cpu = GetHz(0);
+    u32 cur_gpu = GetHz(1);
+    u32 cur_emc = GetHz(2);
+    // Emulator guard (Ryujinx returns 0 Hz for all clkrst reads).
+    if (cur_cpu == 0 && cur_gpu == 0 && cur_emc == 0) {
+      return;
+    }
+
+    bool touched = false;
+    if (mode_changed || NeedsUpdate(cur_cpu, target_cpu)) {
+      SetHz(0, target_cpu);
+      touched = true;
+    }
+    if (mode_changed || NeedsUpdate(cur_gpu, target_gpu)) {
+      SetHz(1, target_gpu);
+      touched = true;
+    }
+    if (mode_changed || NeedsUpdate(cur_emc, target_emc)) {
+      SetHz(2, target_emc);
+      touched = true;
+    }
+
+    if (force_log || mode_changed || (touched && reapply_logs_ < 8)) {
+      if (touched && !force_log && !mode_changed) {
+        ++reapply_logs_;
+      }
+      last_mode_ = mode_id;
+      cur_cpu = GetHz(0);
+      cur_gpu = GetHz(1);
+      cur_emc = GetHz(2);
+      REXLOG_INFO("T3DOTM clocks [{}]: target CPU {:.1f} / GPU {:.1f} / MEM {:.1f} MHz -> actual CPU {:.1f} / "
+                  "GPU {:.1f} / MEM {:.1f} MHz",
+                  docked ? "docked" : "handheld", target_cpu / 1e6, target_gpu / 1e6, target_emc / 1e6,
+                  cur_cpu / 1e6, cur_gpu / 1e6, cur_emc / 1e6);
+    }
+  }
+
+  void Loop() {
+    std::unique_lock<std::mutex> lock(mu_);
+    while (!stop_) {
+      cv_.wait_for(lock, std::chrono::milliseconds(250), [this] { return stop_; });
+      if (stop_) break;
+      lock.unlock();
+      ApplyOnce(false);
+      lock.lock();
+    }
+  }
+
+  ClkrstSession ses_cpu_{};
+  ClkrstSession ses_gpu_{};
+  ClkrstSession ses_emc_{};
+  u32 orig_cpu_ = 0, orig_gpu_ = 0, orig_emc_ = 0;
+  int last_mode_ = -1;
+  uint32_t reapply_logs_ = 0;
+  bool use_clkrst_ = true;
+  bool sessions_open_ = false;
+  bool running_ = false;
+  bool stop_ = false;
+  std::mutex mu_;
+  std::condition_variable cv_;
+  std::thread worker_;
+};
+#endif
 
 void TraceFirstCall(std::atomic_flag& seen, const char* entry, uint32_t caller) {
   if (!seen.test_and_set(std::memory_order_relaxed)) {
@@ -193,15 +435,17 @@ class T3dotmSwitchApp final : public rex::ReXApp {
   void OnShutdown() override {
     rex::ui::UnregisterBind("bind_t3dotm_trainer");
     trainer_menu_.reset();
+#if defined(__SWITCH__)
+    clock_guard_.Stop();
+#endif
   }
 
   void OnPreSetup(rex::RuntimeConfig& config) override {
 #if defined(__SWITCH__)
-    // Request Nintendo's official Horizon handheld 460.8 MHz GPU performance configuration via apm
-    // (not an overclock; standard commercial handheld profile, +50% GPU over the 307.2 MHz idle default).
-    RexSwitchApmRequestGpuMhz(460);
-    RexSwitchApmAllowRam1600(1);
-    RexSwitchApmApply();
+    // Start persistent clkrst/pcv dual-mode automatic clock controller:
+    //   Handheld -> Docked clocks (CPU 1020 MHz, GPU 768 MHz) + 1600 MHz EMC memory
+    //   Docked   -> Max performance clocks (CPU 1785 MHz, GPU 921.6 MHz) + 1600 MHz EMC memory
+    clock_guard_.Start();
 
     // 4-core UE3 layout (with automatic 3-core fallback):
     //   Core 0: UE3 Main GameThread exclusively (UI thread moved off Core 0 via asura_switch_ui_thread_off_core0)
@@ -289,6 +533,9 @@ class T3dotmSwitchApp final : public rex::ReXApp {
   }
 
   std::unique_ptr<rex::ui::ImGuiDialog> trainer_menu_;
+#if defined(__SWITCH__)
+  SwitchAutoClockGuard clock_guard_;
+#endif
 };
 
 }  // namespace
