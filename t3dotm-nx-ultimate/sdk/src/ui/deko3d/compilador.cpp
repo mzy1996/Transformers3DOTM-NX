@@ -12,11 +12,16 @@
 #include <future>
 #include <mutex>
 
+extern "C" unsigned RexSwitchProcessCoreMask(void);
+extern "C" bool RexSwitchSetCurrentThreadCoresWithSystem(int preferred, unsigned mask);
+extern "C" bool RexSwitchSetCurrentThreadPriorityOk(int priority);
+
 namespace rex::deko3d {
 
 namespace {
 constexpr size_t kPila = 8u << 20;
 constexpr int kPrioridad = 0x3B;
+constexpr int kPrioridadUrgente = 0x2E;
 
 // A shader that uses what the game's do (a UBO, a texture, a dynamic loop), to know at start that uam works here.
 constexpr char kAutoprueba[] = R"(#version 460
@@ -35,6 +40,7 @@ void main() {
 struct Compilador::Datos {
   struct Tarea {
     bool vertices;
+    bool urgente;
     std::string glsl;
     Hecho hecho;
   };
@@ -48,6 +54,14 @@ struct Compilador::Datos {
   static void Bucle(void* yo) { static_cast<Datos*>(yo)->Trabajar(); }
 
   void Trabajar() {
+    // Move the shader compiler off Core 0 (threadCreate cpuid=-2 sets mask 0x1), where a spinning Main XThread at
+    // priority 0x3B would starve synchronous Compilador::Compilar() calls on first boot without a warm DKSH cache.
+    const unsigned proc_mask = RexSwitchProcessCoreMask();
+    if (proc_mask & 0x8u) {
+      RexSwitchSetCurrentThreadCoresWithSystem(3, 0xEu);
+    } else if (proc_mask & 0x6u) {
+      RexSwitchSetCurrentThreadCoresWithSystem((proc_mask & 0x4u) ? 2 : 1, proc_mask & 0x6u);
+    }
     const uint64_t t0 = AhoraNs();
     uam::init(true);
     const uam::Result prueba = uam::compile(uam::Stage::Fragment, kAutoprueba);
@@ -69,7 +83,13 @@ struct Compilador::Datos {
         tarea = std::move(cola.front());
         cola.pop_front();
       }
+      if (tarea.urgente) {
+        RexSwitchSetCurrentThreadPriorityOk(kPrioridadUrgente);
+      }
       uam::Result r = uam::compile(tarea.vertices ? uam::Stage::Vertex : uam::Stage::Fragment, tarea.glsl.c_str());
+      if (tarea.urgente) {
+        RexSwitchSetCurrentThreadPriorityOk(kPrioridad);
+      }
       tarea.hecho(Resultado{r.ok, std::move(r.dksh), std::move(r.log)});
       std::lock_guard<std::mutex> cerrojo(candado);
       --pendientes;
@@ -98,7 +118,7 @@ Compilador::~Compilador() {
 void Compilador::Encolar(bool vertices, std::string glsl, Hecho hecho) {
   {
     std::lock_guard<std::mutex> cerrojo(datos_->candado);
-    datos_->cola.push_back({vertices, std::move(glsl), std::move(hecho)});
+    datos_->cola.push_back({vertices, false, std::move(glsl), std::move(hecho)});
     ++datos_->pendientes;
   }
   datos_->hay_trabajo.notify_one();
@@ -107,7 +127,13 @@ void Compilador::Encolar(bool vertices, std::string glsl, Hecho hecho) {
 Compilador::Resultado Compilador::Compilar(bool vertices, std::string glsl) {
   std::promise<Resultado> promesa;
   std::future<Resultado> futuro = promesa.get_future();
-  Encolar(vertices, std::move(glsl), [&promesa](Resultado r) { promesa.set_value(std::move(r)); });
+  {
+    std::lock_guard<std::mutex> cerrojo(datos_->candado);
+    datos_->cola.push_front({vertices, true, std::move(glsl),
+                             [&promesa](Resultado r) { promesa.set_value(std::move(r)); }});
+    ++datos_->pendientes;
+  }
+  datos_->hay_trabajo.notify_one();
   return futuro.get();
 }
 

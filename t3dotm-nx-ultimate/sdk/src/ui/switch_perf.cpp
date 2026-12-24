@@ -1757,6 +1757,8 @@ struct ThreadStartArgs {
  * (when the key is libstdc++'s eh_globals key, this is eh_globals_dtor(0xffffffff...)) and crashes.
  * Clear the slots before the real thread entry starts, as POSIX requires for a fresh thread.
  */
+void SanitizeTlsKeySlotsBeforePthreadExit();
+
 void ThreadEntryClearTlsSlots(void* raw) {
   auto* start = static_cast<ThreadStartArgs*>(raw);
   auto* slots = reinterpret_cast<void**>(reinterpret_cast<uint8_t*>(armGetTls()) + 0x108);
@@ -1773,6 +1775,8 @@ void ThreadEntryClearTlsSlots(void* raw) {
   void* arg = start->arg;
   free(start);
   entry(arg);
+  SanitizeTlsKeySlotsBeforePthreadExit();
+  threadExit();
 }
 
 struct PthreadStartArgs {

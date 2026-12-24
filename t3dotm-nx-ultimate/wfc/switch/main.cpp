@@ -267,6 +267,8 @@ class SwitchAutoClockGuard {
   }
 
   void Loop() {
+    // Clear libnx's 27 user TLS slots on this thread so SaltySD/newlib eh_globals_dtor never dereferences stale bytes on exit.
+    std::memset(static_cast<char*>(armGetTls()) + 0x108, 0, 27 * sizeof(void*));
     std::unique_lock<std::mutex> lock(mu_);
     while (!stop_) {
       cv_.wait_for(lock, std::chrono::milliseconds(250), [this] { return stop_; });
