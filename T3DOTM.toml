@@ -120,14 +120,13 @@ guest_memory_large_pages = 2
 # false = 按字母（Switch A = 360 的 A）
 #input_xbox_layout = true
 
-# Switch 双模式自动 CPU / GPU / 内存频率守护（v265 新增，默认开启，无需外部 sys-clk）：
-#   掌机模式自动使用底座标准 CPU/GPU 频率（CPU 1020 MHz, GPU 768 MHz）+ 1600 MHz 内存
-#   底座模式自动使用满血性能频率（CPU 1785 MHz, GPU 921.6 MHz）+ 1600 MHz 内存
-#   插拔底座 0.25 秒内自动实时无缝切换，退出游戏自动恢复系统原始频率。
+# Switch 双模式自动 CPU / GPU / 内存频率守护（v1.0.0 默认开启，无需外部 sys-clk）：
+#   掌机模式与底座模式统一自动锁定满血性能频率（CPU 1785 MHz, GPU 921.6 MHz, 内存 1600 MHz），
+#   插拔底座或休眠唤醒 0.25 秒内自动维持目标频率，退出游戏自动恢复系统原始频率。
 #   若想使用外部 sys-clk 自定义超频，可将 t3dotm_auto_clocks 设为 false。
 t3dotm_auto_clocks = true
-t3dotm_handheld_cpu_mhz = 1020
-t3dotm_handheld_gpu_mhz = 768
+t3dotm_handheld_cpu_mhz = 1785
+t3dotm_handheld_gpu_mhz = 921
 t3dotm_handheld_mem_mhz = 1600
 t3dotm_docked_cpu_mhz = 1785
 t3dotm_docked_gpu_mhz = 921

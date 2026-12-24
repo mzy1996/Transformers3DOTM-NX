@@ -4,10 +4,10 @@ A native Nintendo Switch port of the Xbox360 version of Transformers: Dark of th
 
 **English** | [中文](README_zh.md)
 
-> **Mainline update (Build v263 — `t3dotm-nx-ultimate/`, Deko3D + Switch Full 4-Core Architecture)**:
+> **Release v1.0.0 (`t3dotm-nx-ultimate/`, Native Deko3D + Switch Full 4-Core + Auto Max-Clock Architecture)**:
 > The active production mainline now lives in **`t3dotm-nx-ultimate/`**, migrated onto the `renut_nx_ultimate_base` SDK with a native **Deko3D** Xenos GPU backend, full-game offline Xenos shader extraction & Maxwell `DKSH` precompilation (**6,513 shaders / 26,533 precompiled DKSH variants**), Switch **full 4-core (`CPU 0–3`, mask `0xF`)** UE3 thread scheduling, native ARM64 `av_lzo1x_decode` streaming acceleration, and Bink cutscene playback fixes.
 
-## Mainline Architecture (`t3dotm-nx-ultimate/`, Build v263)
+## Mainline Architecture (`t3dotm-nx-ultimate/`, Release v1.0.0)
 
 ### Key Capabilities & Verified Hardware Fixes
 
@@ -20,8 +20,10 @@ A native Nintendo Switch port of the Xbox360 version of Transformers: Dark of th
    - `t3dotm_extract_shaders.cpp`: Multi-threaded two-layer LZO1X UE3 `.xxx` + 28-byte `FCompressedShaderCodeCache` extractor scanning all 2,333 game files (`288,783` containers -> `6,059` unique PS + `369` disk template VS).
    - `build_full_shader_pack.py`: Parallel `ds_hlsl` + 16-worker `DXC` SPIR-V pack builder producing `t3dotm-shaders.bin` (**6,513 shaders**: 450 VS + 6,063 PS), lazy-indexed at runtime in **~1.5 MB RAM**, paired with a conflict-free `[0..21]` bijective runtime VS template linker (`LinkTemplateVertexShader` in `wfc/switch/graphics.cpp`).
    - `t3dotm_dksh_precompile.cpp`: Offline PC `SpirvAGlsl` + `uam` compiler generating `shadercache_dksh.bin` (**26,533 native Maxwell DKSH binaries**, including all 450 `kTodasLasSalidas (~0u)` VS fallbacks), binary-indexed on disk via `CacheDksh::VincularArchivo` in **~0.64 MB RAM**.
-3. **Switch Full 4-Core Scheduling, Bink Cutscene Fix & 30 FPS Optimizations**:
+3. **Switch Full 4-Core Scheduling, Built-in `1785/921.6/1600 MHz` Clock Guard, Hardware Occlusion Culling & Bink Fix**:
    - **Full 4-core UE3 layout** (`four_core_mode = true`, `banjo_forwarder_program_id = "auto"`, `banjo_system_core = 2`): Auto-provisions 4-core forwarder `main.npdm` and isolates **Core 0** (UE3 `GameThread`), **Core 1** (Deko3D `GPU Commands` ring), **Core 2** (UE3 `RenderingThread`), and **Core 3** (Bink FMV decoder, async `.xxx` LZO streaming `hw_cpu >= 3`, 25%-capped XMA audio decoder, and background shader compiler), with automatic 3-core fallback.
+   - **Built-in persistent `clkrst`/`pcv` clock controller (`SwitchAutoClockGuard`)**: Automatically locks **CPU 1785.0 MHz / GPU 921.6 MHz / EMC 1600.0 MHz** in both handheld and docked modes without requiring external `sys-clk`, and restores stock clocks cleanly on exit.
+   - **Zero-stall Deko3D hardware occlusion culling (`DkCounter_SamplesPassed` / `EVENT_WRITE_ZPD`)** and **fast 3-FMA pixel-shader texture decode** (-66 MB of Maxwell DKSH machine code across all 6,063 PS).
    - **Bink cutscene playback fix**: Zero-backoff every-frame rechecks and direct guest-RAM-to-ring `memcpy` uploads for non-tiled linear `R8_Unorm` Y/U/V video planes (`texturas.cpp`).
    - **Native ARM64 LZO1X hook** (`REX_EXTERN(sub_82F79CA8)` in `wfc/switch/main.cpp`), **multi-variant resolved texture pooling** (`resueltas_inactivas_`), and **Maxwell lossless `DkImageFlags_HwCompression`** on resolved color targets.
 
@@ -39,7 +41,7 @@ cmake -G Ninja -S t3dotm-nx-ultimate/wfc/switch -B t3dotm-nx-ultimate/out/switch
   -DDEVKITPRO=C:/devkitPro `
   -DREXGLUE_SWITCH_DEKO3D=ON `
   -DT3DOTM_VULKAN_GRAPHICS=OFF `
-  -DT3DOTM_BUILD=263
+  -DT3DOTM_BUILD=266
 ninja -C t3dotm-nx-ultimate/out/switch-wfc t3dotm -j 8
 ```
 

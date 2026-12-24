@@ -51,12 +51,12 @@ extern "C" bool RexSwitchSetCustomGuestThreadPlacement(int preferred_core, uint3
 #endif
 
 REXCVAR_DEFINE_BOOL(t3dotm_auto_clocks, true, "Switch/Clocks",
-                    "Automatically lock Switch CPU/GPU/EMC clocks per mode (Handheld: Docked clocks + 1600 MHz RAM; "
-                    "Docked: 1785 MHz CPU / 921.6 MHz GPU / 1600 MHz RAM)");
-REXCVAR_DEFINE_INT32(t3dotm_handheld_cpu_mhz, 1020, "Switch/Clocks",
-                     "Target CPU clock in MHz in handheld mode (1020 = native docked CPU clock, up to 1785)");
-REXCVAR_DEFINE_INT32(t3dotm_handheld_gpu_mhz, 768, "Switch/Clocks",
-                     "Target GPU clock in MHz in handheld mode (768 = native docked GPU clock)");
+                    "Automatically lock Switch CPU/GPU/EMC clocks in both handheld and docked modes "
+                    "(1785 MHz CPU / 921.6 MHz GPU / 1600 MHz RAM)");
+REXCVAR_DEFINE_INT32(t3dotm_handheld_cpu_mhz, 1785, "Switch/Clocks",
+                     "Target CPU clock in MHz in handheld mode (1785 MHz)");
+REXCVAR_DEFINE_INT32(t3dotm_handheld_gpu_mhz, 921, "Switch/Clocks",
+                     "Target GPU clock in MHz in handheld mode (921 = 921.6 MHz max Tegra X1 GPCPLL)");
 REXCVAR_DEFINE_INT32(t3dotm_handheld_mem_mhz, 1600, "Switch/Clocks",
                      "Target EMC memory clock in MHz in handheld mode (1600 = full memory bandwidth)");
 REXCVAR_DEFINE_INT32(t3dotm_docked_cpu_mhz, 1785, "Switch/Clocks",
@@ -352,7 +352,7 @@ class T3dotmSwitchApp final : public rex::ReXApp {
 
   void OnPostInitLogging() override {
     t3dotm_log_free_memory();
-    REXLOG_INFO("T3DOTM Switch build, intento {}", T3DOTM_BUILD_ATTEMPT);
+    REXLOG_INFO("T3DOTM Switch v1.0.0 (build {})", T3DOTM_BUILD_ATTEMPT);
   }
 
 #if defined(T3DOTM_VULKAN_GRAPHICS)
@@ -443,8 +443,7 @@ class T3dotmSwitchApp final : public rex::ReXApp {
   void OnPreSetup(rex::RuntimeConfig& config) override {
 #if defined(__SWITCH__)
     // Start persistent clkrst/pcv dual-mode automatic clock controller:
-    //   Handheld -> Docked clocks (CPU 1020 MHz, GPU 768 MHz) + 1600 MHz EMC memory
-    //   Docked   -> Max performance clocks (CPU 1785 MHz, GPU 921.6 MHz) + 1600 MHz EMC memory
+    //   Handheld & Docked -> Max performance clocks (CPU 1785 MHz, GPU 921.6 MHz, EMC 1600 MHz)
     clock_guard_.Start();
 
     // 4-core UE3 layout (with automatic 3-core fallback):

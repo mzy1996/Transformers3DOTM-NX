@@ -4,10 +4,10 @@ A native Nintendo Switch port of the Xbox360 version of Transformers: Dark of th
 
 [English](README.md) | **中文**
 
-> **主线更新（Build v263 —— `t3dotm-nx-ultimate/`，Deko3D 原生后端 + Switch 全 4 核心优化架构）**：
+> **正式版 v1.0.0（`t3dotm-nx-ultimate/`，Deko3D 原生后端 + Switch 全 4 核心 + 双模式满血自动调频架构）**：
 > 当前最新正式主线位于 **`t3dotm-nx-ultimate/`**，已迁移至最新 `renut_nx_ultimate_base` SDK 并采用原生 **Deko3D** Xenos GPU 渲染后端，集成了全游戏离线 Xenos Shader 静态提取与 Maxwell 原生 `DKSH` 机器码预编译（**6,513 个 Shader / 26,533 个预编译 DKSH 变体**）、Switch **全 4 核心（`CPU 0–3`，掩码 `0xF`）** UE3 线程隔离调度、原生 ARM64 `av_lzo1x_decode` 流式解压加速以及 Bink 过场动画流畅度修复。
 
-## 主线架构说明（`t3dotm-nx-ultimate/`，Build v263）
+## 主线架构说明（`t3dotm-nx-ultimate/`，正式版 v1.0.0）
 
 ### 核心特性与实机已验证修复
 
@@ -20,8 +20,10 @@ A native Nintendo Switch port of the Xbox360 version of Transformers: Dark of th
    - `t3dotm_extract_shaders.cpp`：多线程双层 LZO1X 解压扫描全游戏 2,333 个文件（解开 15,243 个外层 `0x9E2A83C1` 流与内层 28 字节 SHA-1 校验 `FCompressedShaderCodeCache` 记录，从 `288,783` 个容器中提取 `6,059` 个唯一 PS 与 `369` 个磁盘模板 VS）。
    - `build_full_shader_pack.py`：16 进程并行编译生成全量 `t3dotm-shaders.bin`（**6,513 个 Shader**：450 VS + 6,063 PS），Switch 运行时按需延迟文件偏移索引仅占 **~1.5 MB RAM**，配合 `[0..21]` 无冲突双射运行时动态模板 VS 链接器（`wfc/switch/graphics.cpp` `LinkTemplateVertexShader`）。
    - `t3dotm_dksh_precompile.cpp`：PC 端离线 `SpirvAGlsl` + `uam` 预编译生成 `shadercache_dksh.bin`（**26,533 个原生 Maxwell DKSH 变体**，含全部 450 个 `kTodasLasSalidas (~0u)` VS 零卡顿兜底变体），通过 `CacheDksh::VincularArchivo` 磁盘二分索引仅占 **~0.64 MB RAM**。
-3. **Switch 全 4 核心调度、Bink 过场动画修复与不超频 30 FPS 优化**：
+3. **Switch 全 4 核心调度、内置双模式 `1785/921.6/1600 MHz` 自动锁频、硬件遮挡剔除与 Bink 过场修复**：
    - **全 4 核心 UE3 物理核隔离调度**（`four_core_mode = true`, `banjo_forwarder_program_id = "auto"`, `banjo_system_core = 2`）：自动为 Forwarder 部署全 4 核 `main.npdm`，将 **Core 0**（UE3 `GameThread` 主线程独占）、**Core 1**（Deko3D `GPU Commands` 录制上传线程）、**Core 2**（UE3 `RenderingThread` 客机渲染线程）、**Core 3**（Bink 视频解码、异步 `.xxx` LZO 流式解压 `hw_cpu >= 3`、25% 占空比上限 XMA 音频解码与后台 Shader 编译）彻底分离，并在普通 3 核 HBL 环境下自动无缝回退 3 核布局。
+   - **内置 `clkrst`/`pcv` 双模式自动锁频守护（`SwitchAutoClockGuard`）**：无需外部 `sys-clk` 插件，掌机与底座双模式默认自动锁定 **CPU 1785.0 MHz / GPU 921.6 MHz / 内存 1600.0 MHz**，退出游戏自动恢复系统原始频率（支持在 `T3DOTM.toml` 中自定义）。
+   - **零阻塞 Deko3D 异步硬件遮挡剔除（`DkCounter_SamplesPassed` / `EVENT_WRITE_ZPD`）** 与 **全游戏 6,063 个 PS 极速 3-FMA 解码**（减少 66 MB Maxwell GPU 机器码）。
    - **Bink 过场动画丝滑修复**：非 Tiled 线性 `R8_Unorm` Y/U/V 视频平面禁用退避冻结、每帧必检，并跳过中间缓冲直接从客机内存单次 `memcpy` 直传进 GPU 上传环（`texturas.cpp`）。
    - **原生 ARM64 LZO1X 硬件加速钩子**（`REX_EXTERN(sub_82F79CA8)`）、**多规格 Resolved 纹理常驻池化**（`resueltas_inactivas_`）与 **颜色 Resolved 纹理 Maxwell 硬件无损帧缓冲压缩 (`DkImageFlags_HwCompression`)**。
 
@@ -39,7 +41,7 @@ cmake -G Ninja -S t3dotm-nx-ultimate/wfc/switch -B t3dotm-nx-ultimate/out/switch
   -DDEVKITPRO=C:/devkitPro `
   -DREXGLUE_SWITCH_DEKO3D=ON `
   -DT3DOTM_VULKAN_GRAPHICS=OFF `
-  -DT3DOTM_BUILD=263
+  -DT3DOTM_BUILD=266
 ninja -C t3dotm-nx-ultimate/out/switch-wfc t3dotm -j 8
 ```
 

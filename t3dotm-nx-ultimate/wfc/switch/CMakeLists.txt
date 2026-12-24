@@ -163,5 +163,5 @@ endif()
 rexglue_switch_add_nro(t3dotm
   NAME "Transformers: Dark of the Moon"
   AUTHOR "mzy1996"
-  VERSION "0.1.0"
+  VERSION "1.0.0"
   ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg")
