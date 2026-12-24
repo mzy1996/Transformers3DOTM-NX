@@ -354,7 +354,7 @@ class T3dotmSwitchApp final : public rex::ReXApp {
 
   void OnPostInitLogging() override {
     t3dotm_log_free_memory();
-    REXLOG_INFO("T3DOTM Switch v1.0.0 (build {})", T3DOTM_BUILD_ATTEMPT);
+    REXLOG_INFO("T3DOTM Switch v1.0.1 (build {})", T3DOTM_BUILD_ATTEMPT);
   }
 
 #if defined(T3DOTM_VULKAN_GRAPHICS)
